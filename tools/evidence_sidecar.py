@@ -86,6 +86,10 @@ def _reject_alias_chain(
     for index, part in enumerate(parts):
         current = current / part
         is_final = index == len(parts) - 1
+        # Alias identity before exists(): dangling reparse points fail exists()
+        # and must not be treated as creatable missing paths.
+        if _is_link(current):
+            raise ValueError(f"{field} path contains an alias component: {relative}")
         if not current.exists():
             if is_final or allow_missing_ancestors:
                 candidate = root.joinpath(*parts)
@@ -95,8 +99,6 @@ def _reject_alias_chain(
                     raise ValueError(f"{field} path escapes root: {relative}") from error
                 return candidate
             raise FileNotFoundError(f"{field} ancestor missing: {current}")
-        if _is_link(current):
-            raise ValueError(f"{field} path contains an alias component: {relative}")
         if is_final:
             break
         if not current.is_dir():
@@ -109,10 +111,10 @@ def _reject_alias_chain(
 
 
 def require_regular_file(path: Path) -> Path:
-    if not path.exists():
-        raise FileNotFoundError(f"missing evidence file: {path}")
     if _is_link(path):
         raise ValueError(f"evidence path must be a regular file, not an alias: {path}")
+    if not path.exists():
+        raise FileNotFoundError(f"missing evidence file: {path}")
     if not path.is_file():
         raise ValueError(f"evidence path is not a regular file: {path}")
     return path
@@ -130,6 +132,9 @@ def _stage_bytes(target: Path, data: bytes) -> Path:
     target.parent.mkdir(parents=True, exist_ok=True)
     if _is_link(target.parent):
         raise ValueError(f"destination parent must not be an alias: {target.parent}")
+    # Reject the destination leaf alias even when exists() is false (dangling).
+    if _is_link(target):
+        raise ValueError(f"destination must not be an alias: {target}")
     if target.exists():
         require_regular_file(target)
     descriptor, temporary_name = tempfile.mkstemp(
@@ -172,6 +177,8 @@ def materialize_evidence(source_root: Path, destination_root: Path) -> list[str]
             field="destination",
             allow_missing_ancestors=True,
         )
+        if _is_link(target):
+            raise ValueError(f"destination path contains an alias component: {relative}")
         if target.exists():
             require_regular_file(target)
         targets.append((relative, target, data))

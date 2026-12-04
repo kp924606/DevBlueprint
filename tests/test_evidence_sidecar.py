@@ -26,6 +26,66 @@ def _make_dir_alias(link: Path, target: Path) -> None:
         pytest.skip("directory junction privileges unavailable")
 
 
+def _make_dangling_dir_alias(link: Path, target: Path) -> None:
+    """Create a directory alias whose target is then removed (exists() false)."""
+    target.mkdir(parents=True, exist_ok=True)
+    _make_dir_alias(link, target)
+    # Remove only the target directory contents/path; keep the alias itself.
+    for child in target.iterdir():
+        if child.is_file():
+            child.unlink()
+        else:
+            child.rmdir()
+    target.rmdir()
+    assert os.path.lexists(link)
+    assert not link.exists()
+
+
+def test_materialize_rejects_dangling_destination_alias_without_writing(tmp_path: Path):
+    """Dangling destination alias must be rejected before any of the four files write."""
+    from tools.evidence_sidecar import _is_link
+
+    sidecar = tmp_path / "sidecar"
+    destination = tmp_path / "dest"
+    _seed_sidecar(sidecar)
+    destination.mkdir()
+    (destination / "release").mkdir()
+    evidence_alias = destination / "release" / "evidence"
+    missing_target = tmp_path / "missing-evidence-target"
+    _make_dangling_dir_alias(evidence_alias, missing_target)
+    assert os.path.lexists(evidence_alias)
+    assert not evidence_alias.exists()
+    before = {
+        path.relative_to(destination).as_posix(): (
+            path.read_bytes() if path.is_file() and not path.is_symlink() else None
+        )
+        for path in destination.rglob("*")
+        if path != evidence_alias
+    }
+    try:
+        with pytest.raises(ValueError, match="alias"):
+            materialize_evidence(sidecar, destination)
+        # Full original quartet must remain unwritten.
+        for relative in CANONICAL_EVIDENCE_FILES:
+            written = destination / relative
+            assert not written.exists()
+            assert not os.path.lexists(written)
+        # Destination alias still present and not replaced by a regular directory.
+        assert os.path.lexists(evidence_alias)
+        assert not evidence_alias.exists()
+        assert _is_link(evidence_alias)
+        assert {
+            path.relative_to(destination).as_posix(): (
+                path.read_bytes() if path.is_file() and not path.is_symlink() else None
+            )
+            for path in destination.rglob("*")
+            if path != evidence_alias
+        } == before
+    finally:
+        if os.path.lexists(evidence_alias):
+            evidence_alias.rmdir()
+
+
 def test_materialize_rejects_destination_ancestor_alias(tmp_path: Path):
     sidecar = tmp_path / "sidecar"
     destination = tmp_path / "dest"

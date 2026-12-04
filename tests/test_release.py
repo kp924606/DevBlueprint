@@ -316,24 +316,37 @@ def test_bootstrap_rejects_invalid_project_id():
 def test_bootstrap_rejects_dangling_destination_alias_before_resolve(tmp_path):
     destination = tmp_path / "dangling-dest"
     missing = tmp_path / "missing-target"
+    created_junction = False
     try:
         destination.symlink_to(missing)
     except (OSError, NotImplementedError):
         if os.name != "nt":
             pytest.skip("symlink privileges unavailable")
-        completed = os.system(f'cmd /c mklink "{destination}" "{missing}"')
+        # File symlinks need privilege; Windows junctions do not and still
+        # preserve dangling alias identity for the lexists() gate.
+        missing.mkdir()
+        completed = os.system(f'cmd /c mklink /J "{destination}" "{missing}"')
         if completed != 0 or not os.path.lexists(destination):
-            pytest.skip("symlink privileges unavailable")
-    assert not destination.exists()
-    assert os.path.lexists(destination)
-    with pytest.raises(FileExistsError, match="destination must not already exist"):
-        bootstrap(
-            ROOT,
-            destination,
-            project_id="dangling-dest",
-            project_name="DanglingDest",
-            display_name="Dangling Dest",
-        )
+            pytest.skip("directory junction privileges unavailable")
+        missing.rmdir()
+        created_junction = True
+    try:
+        assert not destination.exists()
+        assert os.path.lexists(destination)
+        with pytest.raises(FileExistsError, match="destination must not already exist"):
+            bootstrap(
+                ROOT,
+                destination,
+                project_id="dangling-dest",
+                project_name="DanglingDest",
+                display_name="Dangling Dest",
+            )
+        assert os.path.lexists(destination)
+        assert not destination.exists()
+    finally:
+        if created_junction and os.path.lexists(destination):
+            # rmdir removes the junction itself, never a substituted target.
+            destination.rmdir()
 
 
 def test_bootstrap_rejects_destination_created_before_publish(tmp_path, monkeypatch):
