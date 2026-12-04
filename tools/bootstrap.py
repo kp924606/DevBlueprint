@@ -77,13 +77,25 @@ def _publish_directory_no_replace(source: Path, destination: Path) -> None:
             raise FileExistsError("destination must not already exist") from error
         raise
     reserved = destination
+    reservation = reserved.lstat()
     try:
-        if _is_linked_path(reserved) or not reserved.is_dir() or any(reserved.iterdir()):
+        current = reserved.lstat()
+        if (
+            _is_linked_path(reserved)
+            or not reserved.is_dir()
+            or any(reserved.iterdir())
+            or (current.st_dev, current.st_ino) != (reservation.st_dev, reservation.st_ino)
+        ):
             raise FileExistsError("destination must not already exist")
         os.rename(source, reserved)
     except Exception:
-        if (
-            os.path.lexists(reserved)
+        # Only remove the empty directory we still own; never rmdir a substituted path.
+        try:
+            current = reserved.lstat()
+        except FileNotFoundError:
+            current = None
+        if current is not None and (
+            (current.st_dev, current.st_ino) == (reservation.st_dev, reservation.st_ino)
             and reserved.is_dir()
             and not _is_linked_path(reserved)
             and not any(reserved.iterdir())
