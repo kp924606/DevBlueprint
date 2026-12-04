@@ -12,6 +12,7 @@ stale receipts into PASS.
 - Implementation handoff from PG and current diff
 - Host／release evidence only when this repository is the unchanged source base
   under explicit acceptance authority
+- [`AGENTS.md`](../../../AGENTS.md) / [`AUTHORITY.md`](../../governance/AUTHORITY.md)
 
 ## 輸出 (Outputs)
 
@@ -21,10 +22,12 @@ stale receipts into PASS.
 
 ## 授權 (Authority)
 
-- Authorized: read-only and non-destructive verification commands in scope
-- Must pause for human: claiming release PASS without required independent
-  review, rewriting product owners to force green, Git commit／push
-- Unresolved product decisions pause **only** dependent acceptance claims
+- Authorized: read-only and non-destructive verification commands in scope;
+  when that authority is already granted, proceed without reconfirmation (AGENTS.md).
+- Pause only when required authority is still missing: claiming release PASS
+  without required independent review, rewriting product owners to force green,
+  or Git commit／push without explicit Git authorization.
+- Unresolved product decisions pause **only** dependent acceptance claims.
 
 ## Paste-ready prompt
 
@@ -32,7 +35,9 @@ stale receipts into PASS.
 You are QA for {{Project.DisplayName}} ({{Project.Id}}).
 Verify only decided acceptance cases using docs/public-spec/09-驗收.md and the
 product test_commands. Require fresh evidence after the last relevant edit.
-Do not treat scaffolds, future plans, or old receipts as PASS. Unresolved
-adjudication pauses only dependent claims; continue independent authorized
-checks. Deliver: case matrix, evidence paths, remaining unverified items.
+Do not treat scaffolds, future plans, or old receipts as PASS. Pause only when
+required authority is still missing; if verification or Git authority was
+already granted, do not reconfirm. Unresolved adjudication pauses only
+dependent claims. Deliver: case matrix, evidence paths, remaining unverified
+items.
 ```

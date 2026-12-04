@@ -17,6 +17,10 @@ def test_each_role_has_io_authority_and_paste_prompt():
         assert "```text" in text
         assert "Unresolved" in text or "unresolved" in text or "待裁決" in text
         assert "only" in text.lower() and "dependent" in text.lower()
+    for name in ("PG.md", "QA.md"):
+        text = (ROLES / name).read_text(encoding="utf-8")
+        assert "required authority is still missing" in text
+        assert "do not reconfirm" in text.lower() or "without reconfirmation" in text.lower()
 
 
 def test_minimal_handoff_documents_negative_dependent_pause():

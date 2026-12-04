@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
-import shutil
 import tempfile
 from pathlib import Path
 
@@ -132,15 +132,30 @@ def bootstrap(
             encoding="utf-8",
             newline="\n",
         )
-        # Re-check immediately before publish. A concurrent creator can appear
-        # after the initial existence check (observed on Windows before the
-        # second source verify_lock). Never move staging into an existing tree.
+        # Publish with same-directory rename. On Windows, shutil.move into an
+        # existing destination merges the staging tree inside it; os.rename
+        # fails instead when the destination already appeared (race window
+        # observed before the second source verify_lock).
         if destination.exists():
             raise FileExistsError("destination must not already exist")
-        shutil.move(str(stage), str(destination))
-        if not destination.exists():
-            raise FileNotFoundError("bootstrap publish did not create the destination")
+        try:
+            os.rename(stage, destination)
+        except FileExistsError:
+            raise
+        except OSError as error:
+            if destination.exists():
+                raise FileExistsError("destination must not already exist") from error
+            raise
+        if not destination.is_dir() or _is_linked_path(destination):
+            raise ValueError("bootstrap publish did not create a regular destination directory")
     return destination
+
+
+def _is_linked_path(path: Path) -> bool:
+    if path.is_symlink():
+        return True
+    is_junction = getattr(path, "is_junction", None)
+    return bool(callable(is_junction) and is_junction())
 
 
 def main(argv: list[str] | None = None) -> int:
