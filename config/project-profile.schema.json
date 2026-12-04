@@ -54,11 +54,5 @@
         }
       }
     }
-  },
-  "allOf": [
-    {
-      "if": {"properties": {"mode": {"const": "product"}}, "required": ["mode"]},
-      "then": {"required": ["project_id"]}
-    }
-  ]
+  }
 }

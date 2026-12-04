@@ -24,11 +24,13 @@ def load_schema(root: Path) -> dict[str, Any]:
     return json.loads((root / "config/project-profile.schema.json").read_text(encoding="utf-8"))
 
 
-def validate_profile(profile: dict[str, Any], *, require_project_id: bool | None = None) -> None:
-    """Validate a profile object.
+def validate_profile(profile: dict[str, Any], *, require_project_id: bool = False) -> None:
+    """Validate a profile object against the closed v1 schema rules.
 
-    Generated product profiles must include project_id. Legacy v1 template-shaped
-    profiles without project_id remain readable when require_project_id=False.
+    v1 allows omitting project_id (legacy product profiles remain valid).
+    Bootstrap and other generators pass require_project_id=True so newly
+    produced product profiles still close with a concrete id. Existing data is
+    never force-migrated by schema validation alone.
     """
     if not isinstance(profile, dict):
         raise ValueError("profile must be a JSON object")
@@ -72,12 +74,9 @@ def validate_profile(profile: dict[str, Any], *, require_project_id: bool | None
             not isinstance(item["authorized_by"], str) or not item["authorized_by"].strip()
         ):
             raise ValueError("profile decision authorized_by must be string or null")
-    needs_project_id = mode == "product" if require_project_id is None else require_project_id
-    if needs_project_id:
-        project_id = profile.get("project_id")
-        if not isinstance(project_id, str) or not PROJECT_ID.fullmatch(project_id):
-            raise ValueError("product profile project_id must match the closed schema pattern")
-    elif "project_id" in profile:
+    if "project_id" in profile:
         project_id = profile.get("project_id")
         if not isinstance(project_id, str) or not PROJECT_ID.fullmatch(project_id):
             raise ValueError("optional project_id must match the closed schema pattern")
+    elif require_project_id:
+        raise ValueError("generated product profile must include project_id")
