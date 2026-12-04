@@ -78,7 +78,7 @@
     "tests/test_asset_review.py": "07fc983fbcda65ad866a970cab59fbca1263ace8a0367b54a64c247985c8648b",
     "tests/test_coding_style_cases.py": "1274729be54e2115f7dff325eb8475e0e7d45501d32c99824b7bace1bb419a97",
     "tests/test_contracts.py": "4cc9961646c87b6d02611161caccc5a6e61e08642f733a3ca38b1c17f1a88f29",
-    "tests/test_evidence_sidecar.py": "525611891691fdedd09552a2a1d3d5eb0f6c2e020c73d4d24efb642ea205ab26",
+    "tests/test_evidence_sidecar.py": "3652599d99588963823f142af6c14a431a3db062839ad4d5d38f596ba65bfc0e",
     "tests/test_host_smoke.py": "23b73c5bf90723d54f9ca984579bbff140d92755cb39113941044f246faef782",
     "tests/test_policy.py": "3494a1e7f858dae747ba8fd6f32aafd968fb19706dbd2956b3f2f031b7630b24",
     "tests/test_profile.py": "671eab21d93d4ccf8da99e87576a48c3b946b95ebfd3406bfa8a128b42688e5e",

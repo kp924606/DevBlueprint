@@ -83,7 +83,10 @@ def test_materialize_rejects_dangling_destination_alias_without_writing(tmp_path
         } == before
     finally:
         if os.path.lexists(evidence_alias):
-            evidence_alias.rmdir()
+            if evidence_alias.is_symlink():
+                evidence_alias.unlink()
+            else:
+                evidence_alias.rmdir()
 
 
 def test_materialize_rejects_destination_ancestor_alias(tmp_path: Path):
