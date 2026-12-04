@@ -40,6 +40,13 @@ def test_v1_schema_rejects_invalid_optional_project_id_when_present():
         validate_profile(profile)
 
 
+def test_schema_version_bool_true_is_not_accepted_as_const_one():
+    profile = _legacy_product_without_project_id()
+    profile["schema_version"] = True
+    with pytest.raises(ValueError, match="schema_version"):
+        validate_profile(profile)
+
+
 def test_generated_require_project_id_still_enforced_for_bootstrap(tmp_path):
     assert verify_lock(ROOT)["ok"]
     destination = tmp_path / "generated-product"

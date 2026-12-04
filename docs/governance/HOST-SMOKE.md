@@ -80,10 +80,10 @@ feature 與 MCP command/args/enabled_tools 設定；0.162.0-alpha.17.2 的實際
 [MCP CLI 文件](https://learn.chatgpt.com/docs/extend/mcp?surface=cli) 說明 stdio local-process 配置。
 [Build skills](https://learn.chatgpt.com/docs/build-skills) 則區分 metadata 與選用後正文的 progressive disclosure。
 這些來源支持所用能力，不直接證明本 runner 在任一帳戶或 Host 版本已實測通過。
-本次 release 使用已安裝 Codex 0.162.0-alpha.17.2 的逐位元本地副本固定執行 profile，位於既有
-reports/local/host-runtime/codex-0.162.0-alpha.17.2；該目錄由 Git 與 release manifest 排除，Host 執行檔不進入 ZIP。
-原 2026-10-08 十一份官方來源日期與摘要仍保留；2026-10-12 僅新增此精確 tag 的三個必要 owner 比較與 native help／features 檢查。
-CLI help 與 feature 檢查不能替代本次完整真機矩陣及獨立審查。
+正式 record 可把 Host 執行 profile 固定到操作者本機已安裝、已核對的 Codex 完整 build
+（建議置於被 Git／manifest 忽略的本機 runtime 目錄）；Host 執行檔不進入 ZIP。
+Host-spec snapshot 只保存當次核准摘要與 hash；官方來源日期／owner 比較以當次 snapshot 為準。
+CLI help 與 feature 檢查不能替代同基線完整真機矩陣及獨立審查。
 
 
 Cursor 使用 `--mode ask --trust` 與 repository-root `--workspace`。Windows Cursor Agent 不支援可等價證明的

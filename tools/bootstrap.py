@@ -32,6 +32,66 @@ def _replace_project_tokens(text: str, project_id: str, project_name: str, displ
     return text
 
 
+def _is_linked_path(path: Path) -> bool:
+    if path.is_symlink():
+        return True
+    is_junction = getattr(path, "is_junction", None)
+    return bool(callable(is_junction) and is_junction())
+
+
+def _reject_existing_destination(raw_destination: Path) -> None:
+    """Reject a caller destination that already exists, including dangling aliases.
+
+    Must run on the raw path before resolve(), which would drop alias identity.
+    """
+    if os.path.lexists(raw_destination):
+        raise FileExistsError("destination must not already exist")
+
+
+def _publish_directory_no_replace(source: Path, destination: Path) -> None:
+    """Publish source onto destination only when destination does not already exist."""
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+
+        move_file_ex = ctypes.windll.kernel32.MoveFileExW
+        move_file_ex.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD]
+        move_file_ex.restype = wintypes.BOOL
+        # MOVEFILE_WRITE_THROUGH=0x8; deliberately omit MOVEFILE_REPLACE_EXISTING.
+        if move_file_ex(str(source), str(destination), 0x8):
+            return
+        error = ctypes.GetLastError()
+        # ERROR_ALREADY_EXISTS=183, ERROR_FILE_EXISTS=80
+        if error in {80, 183} or os.path.lexists(destination):
+            raise FileExistsError("destination must not already exist")
+        raise OSError(error, f"MoveFileExW failed while publishing {destination}")
+
+    # POSIX: exclusively reserve an empty destination we own, then rename onto it.
+    # Plain os.rename can replace a concurrently created empty directory.
+    try:
+        os.mkdir(destination)
+    except FileExistsError:
+        raise FileExistsError("destination must not already exist") from None
+    except OSError as error:
+        if os.path.lexists(destination):
+            raise FileExistsError("destination must not already exist") from error
+        raise
+    reserved = destination
+    try:
+        if _is_linked_path(reserved) or not reserved.is_dir() or any(reserved.iterdir()):
+            raise FileExistsError("destination must not already exist")
+        os.rename(source, reserved)
+    except Exception:
+        if (
+            os.path.lexists(reserved)
+            and reserved.is_dir()
+            and not _is_linked_path(reserved)
+            and not any(reserved.iterdir())
+        ):
+            os.rmdir(reserved)
+        raise
+
+
 def bootstrap(
     source: Path,
     destination: Path,
@@ -40,14 +100,16 @@ def bootstrap(
     project_name: str,
     display_name: str,
 ) -> Path:
+    raw_destination = destination
+    _reject_existing_destination(raw_destination)
     source = source.resolve()
     destination = destination.resolve()
     if not PROJECT_ID.fullmatch(project_id):
         raise ValueError("project_id must be 1-64 characters: letters, digits, dot, underscore, or hyphen")
     if not project_name.strip() or not display_name.strip():
         raise ValueError("project_name and display_name are required")
-    if destination.exists():
-        raise FileExistsError("destination must not already exist")
+    # Resolve can create a different lexical view; re-check the resolved path too.
+    _reject_existing_destination(destination)
     if destination == source or source in destination.parents or destination in source.parents:
         raise ValueError("destination must be separate from the DevBlueprint source tree")
     lock_report = verify_lock(source)
@@ -83,7 +145,6 @@ def bootstrap(
         profile = json.loads((stage / "templates" / "project-profile.json").read_text(encoding="utf-8"))
         if not isinstance(profile, dict):
             raise ValueError("templates/project-profile.json must be a JSON object")
-        # Preserve unknown legacy template keys only until personalization closes the v1 product schema.
         profile["mode"] = "product"
         profile["project_id"] = project_id
         profile["project_name"] = project_name
@@ -93,7 +154,6 @@ def bootstrap(
         profile.setdefault("test_commands", [])
         profile.setdefault("decisions", [])
         profile.setdefault("schema_version", 1)
-        # Drop non-schema keys so generated product profiles stay closed.
         allowed = {
             "schema_version",
             "mode",
@@ -132,46 +192,10 @@ def bootstrap(
             encoding="utf-8",
             newline="\n",
         )
-        # Atomic no-overwrite publish. Never use shutil.move: on Windows it can
-        # merge staging into an existing destination. Do not trust exists()+move.
         _publish_directory_no_replace(stage, destination)
         if not destination.is_dir() or _is_linked_path(destination):
             raise ValueError("bootstrap publish did not create a regular destination directory")
     return destination
-
-
-def _is_linked_path(path: Path) -> bool:
-    if path.is_symlink():
-        return True
-    is_junction = getattr(path, "is_junction", None)
-    return bool(callable(is_junction) and is_junction())
-
-
-def _publish_directory_no_replace(source: Path, destination: Path) -> None:
-    """Rename source onto destination only if destination does not exist."""
-    if os.name == "nt":
-        import ctypes
-        from ctypes import wintypes
-
-        move_file_ex = ctypes.windll.kernel32.MoveFileExW
-        move_file_ex.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD]
-        move_file_ex.restype = wintypes.BOOL
-        # MOVEFILE_WRITE_THROUGH=0x8; deliberately omit MOVEFILE_REPLACE_EXISTING.
-        if move_file_ex(str(source), str(destination), 0x8):
-            return
-        error = ctypes.GetLastError()
-        # ERROR_ALREADY_EXISTS=183, ERROR_FILE_EXISTS=80
-        if error in {80, 183} or destination.exists():
-            raise FileExistsError("destination must not already exist")
-        raise OSError(error, f"MoveFileExW failed while publishing {destination}")
-    try:
-        os.rename(source, destination)
-    except FileExistsError:
-        raise
-    except OSError as error:
-        if destination.exists():
-            raise FileExistsError("destination must not already exist") from error
-        raise
 
 
 def main(argv: list[str] | None = None) -> int:

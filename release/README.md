@@ -58,9 +58,9 @@ path/digest 摘要，不保存正文或 call/request id。Probe 停用 shell_too
 該版 shell_tool=false 仍在原生 shell handler 註冊前返回；其他 utility 工具可能存在，
 behavior telemetry 僅接受上述 reader 的實際調用。不修改全域或專案設定。
 這是 capability-assisted evidence，不是預設 native body loading 的保證。
-本次 profile 固定到已安裝 Codex 的逐位元副本 reports/local/host-runtime/codex-0.162.0-alpha.17.2；
-此既有忽略目錄不納入 release ZIP，沒有下載、安裝或改寫全域設定。Snapshot 保留 2026-10-08 的十一份官方來源取證，
-另記錄 2026-10-12 三個精確 versioned owners 與唯讀 native 相容檢查；完整真機 receipt 仍須重新取得並獨立審查。
+正式 Host 執行 profile 由操作者在本機選定已核對的完整 Codex build；本機 runtime 目錄應被
+Git／manifest 忽略，不納入 release ZIP，也不下載、安裝或改寫全域設定。host-spec-snapshot
+只記錄當次官方來源／native 相容摘要；完整真機 receipt 仍須重新取得並獨立審查。
 
 
 Receipt 新增 reader、inventory checker、共用排除語義的 release consumer 與 first-party Agent inventory 的 hash 綁定；深層未評估

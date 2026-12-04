@@ -36,6 +36,33 @@ def _is_link(path: Path) -> bool:
         return False
 
 
+def _lexical_absolute(path: Path) -> Path:
+    return path if path.is_absolute() else Path.cwd() / path
+
+
+def _prepare_root(path: Path, *, field: str) -> Path:
+    """Keep a lexical absolute root, reject aliases, then compare with resolve()."""
+    lexical = _lexical_absolute(path)
+    if _is_link(lexical):
+        raise ValueError(f"{field} root must not be an alias: {lexical}")
+    if not lexical.exists() or not lexical.is_dir():
+        raise ValueError(f"{field} root must be an existing directory: {lexical}")
+    # Walk lexical parents for aliases before resolve can erase them.
+    current = lexical
+    while True:
+        if _is_link(current):
+            raise ValueError(f"{field} root ancestor must not be an alias: {current}")
+        if current.parent == current:
+            break
+        current = current.parent
+    resolved = lexical.resolve(strict=True)
+    if _is_link(resolved):
+        raise ValueError(f"{field} resolved root must not be an alias: {resolved}")
+    if os.path.normcase(str(resolved)) != os.path.normcase(str(lexical.resolve(strict=True))):
+        raise ValueError(f"{field} root resolve mismatch: {lexical} -> {resolved}")
+    return resolved
+
+
 def _reject_alias_chain(
     root: Path,
     relative: str,
@@ -44,11 +71,6 @@ def _reject_alias_chain(
     allow_missing_ancestors: bool = False,
 ) -> Path:
     """Return root/relative only when every existing ancestor under root is real."""
-    root = root.resolve(strict=True)
-    if _is_link(root):
-        raise ValueError(f"{field} root must not be an alias: {root}")
-    if not root.is_dir():
-        raise ValueError(f"{field} root must be a directory: {root}")
     relative = PurePosixPath(relative).as_posix()
     if (
         not relative
@@ -104,7 +126,7 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _atomic_write_bytes(target: Path, data: bytes) -> None:
+def _stage_bytes(target: Path, data: bytes) -> Path:
     target.parent.mkdir(parents=True, exist_ok=True)
     if _is_link(target.parent):
         raise ValueError(f"destination parent must not be an alias: {target.parent}")
@@ -121,29 +143,29 @@ def _atomic_write_bytes(target: Path, data: bytes) -> None:
             stream.write(data)
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(temporary, target)
-    finally:
+    except Exception:
         temporary.unlink(missing_ok=True)
-    require_regular_file(target)
+        raise
+    return temporary
 
 
 def materialize_evidence(source_root: Path, destination_root: Path) -> list[str]:
     """Copy verified evidence files from source_root into destination_root."""
-    source_root = source_root.resolve(strict=True)
-    destination_root = destination_root.resolve(strict=True)
-    payloads: list[tuple[str, bytes]] = []
-    # Phase 1: prove every canonical source is a regular file under a safe root
-    # before any destination write begins.
+    source_root = _prepare_root(source_root, field="source")
+    destination_root = _prepare_root(destination_root, field="destination")
+    payloads: list[tuple[str, Path, bytes]] = []
+    # Phase 1: prove every canonical source before any destination write.
     for relative in CANONICAL_EVIDENCE_FILES:
         source = _reject_alias_chain(source_root, relative, field="source")
         require_regular_file(source)
         data = source.read_bytes()
         if hashlib.sha256(data).hexdigest() != sha256_file(source):
             raise ValueError(f"evidence changed while reading: {relative}")
-        payloads.append((relative, data))
+        payloads.append((relative, source, data))
 
     # Phase 2: validate destination paths without writing.
-    for relative, _data in payloads:
+    targets: list[tuple[str, Path, bytes]] = []
+    for relative, _source, data in payloads:
         target = _reject_alias_chain(
             destination_root,
             relative,
@@ -152,13 +174,34 @@ def materialize_evidence(source_root: Path, destination_root: Path) -> list[str]
         )
         if target.exists():
             require_regular_file(target)
+        targets.append((relative, target, data))
 
-    # Phase 3: exclusive temps then atomic replace; failures before replace leave
-    # canonical targets untouched.
-    for relative, data in payloads:
-        target = destination_root / relative
-        _atomic_write_bytes(target, data)
-    return [relative for relative, _ in payloads]
+    # Phase 3: stage all temps first.
+    staged: list[tuple[str, Path, Path, bytes | None]] = []
+    try:
+        for relative, target, data in targets:
+            previous = target.read_bytes() if target.exists() else None
+            temporary = _stage_bytes(target, data)
+            staged.append((relative, target, temporary, previous))
+        # Phase 4: replace all; restore previous bytes if any replace fails.
+        replaced: list[tuple[Path, bytes | None]] = []
+        try:
+            for _relative, target, temporary, previous in staged:
+                os.replace(temporary, target)
+                replaced.append((target, previous))
+                require_regular_file(target)
+        except Exception:
+            for target, previous in reversed(replaced):
+                if previous is None:
+                    target.unlink(missing_ok=True)
+                else:
+                    restore = _stage_bytes(target, previous)
+                    os.replace(restore, target)
+            raise
+    finally:
+        for _relative, _target, temporary, _previous in staged:
+            temporary.unlink(missing_ok=True)
+    return [relative for relative, _target, _data in targets]
 
 
 def materialize_from_sidecar(sidecar: Path, root: Path) -> list[str]:

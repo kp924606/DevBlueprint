@@ -59,7 +59,10 @@ def validate_profile(
     missing = [key for key in required if key not in profile]
     if missing:
         raise ValueError(f"profile missing required fields: {missing}")
-    if profile.get("schema_version") != properties["schema_version"].get("const", 1):
+    expected_version = properties["schema_version"].get("const", 1)
+    schema_version = profile.get("schema_version")
+    # bool is a subclass of int in Python; JSON true must not satisfy const 1.
+    if isinstance(schema_version, bool) or schema_version != expected_version:
         raise ValueError("profile schema_version must be 1")
     mode = profile.get("mode")
     if mode not in set(properties["mode"]["enum"]):
