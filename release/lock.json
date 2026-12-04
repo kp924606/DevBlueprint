@@ -91,7 +91,7 @@
     "tools/__init__.py": "65aeb2e9a4ceaf1e3623ed5211e91362fe91f3f464f03db135532f55e0c949d9",
     "tools/agent_inventory.py": "e5c6fa67176c43f35001f5b0c6f5e87b32ff29a2fb7e26531ba79f6178fafd79",
     "tools/audit.py": "da8e0b35139c70846370848883ac954ec7d6f1d9534732da686eb0200cd0ca3d",
-    "tools/bootstrap.py": "a8f5365662bc3561207dc8f290446b050729eef7f876e11d4f1465b3902354f5",
+    "tools/bootstrap.py": "a75ba01c9cb01538a92731b640e06f29339a81350564e3bbe046dad537d38c26",
     "tools/evidence_sidecar.py": "bb923ab0acf3e39e2e0b1bc6ce7389381893dbe21afd374a7ee8930591162207",
     "tools/host_smoke.py": "1f6455e63e08df675e010c779201e4f08099eb82d8119826e825fb1037434a95",
     "tools/policy.py": "69dc3479fd1196ecffa9f36d391dad3f1351510337a50a29ff8b863d630a2289",
