@@ -132,20 +132,9 @@ def bootstrap(
             encoding="utf-8",
             newline="\n",
         )
-        # Publish with same-directory rename. On Windows, shutil.move into an
-        # existing destination merges the staging tree inside it; os.rename
-        # fails instead when the destination already appeared (race window
-        # observed before the second source verify_lock).
-        if destination.exists():
-            raise FileExistsError("destination must not already exist")
-        try:
-            os.rename(stage, destination)
-        except FileExistsError:
-            raise
-        except OSError as error:
-            if destination.exists():
-                raise FileExistsError("destination must not already exist") from error
-            raise
+        # Atomic no-overwrite publish. Never use shutil.move: on Windows it can
+        # merge staging into an existing destination. Do not trust exists()+move.
+        _publish_directory_no_replace(stage, destination)
         if not destination.is_dir() or _is_linked_path(destination):
             raise ValueError("bootstrap publish did not create a regular destination directory")
     return destination
@@ -156,6 +145,33 @@ def _is_linked_path(path: Path) -> bool:
         return True
     is_junction = getattr(path, "is_junction", None)
     return bool(callable(is_junction) and is_junction())
+
+
+def _publish_directory_no_replace(source: Path, destination: Path) -> None:
+    """Rename source onto destination only if destination does not exist."""
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+
+        move_file_ex = ctypes.windll.kernel32.MoveFileExW
+        move_file_ex.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD]
+        move_file_ex.restype = wintypes.BOOL
+        # MOVEFILE_WRITE_THROUGH=0x8; deliberately omit MOVEFILE_REPLACE_EXISTING.
+        if move_file_ex(str(source), str(destination), 0x8):
+            return
+        error = ctypes.GetLastError()
+        # ERROR_ALREADY_EXISTS=183, ERROR_FILE_EXISTS=80
+        if error in {80, 183} or destination.exists():
+            raise FileExistsError("destination must not already exist")
+        raise OSError(error, f"MoveFileExW failed while publishing {destination}")
+    try:
+        os.rename(source, destination)
+    except FileExistsError:
+        raise
+    except OSError as error:
+        if destination.exists():
+            raise FileExistsError("destination must not already exist") from error
+        raise
 
 
 def main(argv: list[str] | None = None) -> int:
