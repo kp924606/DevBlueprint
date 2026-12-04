@@ -1,0 +1,5 @@
+# Hooks are deliberately disabled for this reusable base. See
+# docs/governance/HOOKS-SAFETY.md before considering an opt-in pilot.
+[features]
+hooks = false
+

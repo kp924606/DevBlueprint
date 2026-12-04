@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/devblueprint/project-profile.schema.json",
+  "title": "DevBlueprint derived project profile",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "mode",
+    "project_name",
+    "display_name",
+    "delivery_targets",
+    "source_roots",
+    "test_commands",
+    "decisions"
+  ],
+  "properties": {
+    "schema_version": {"const": 1},
+    "mode": {"enum": ["product", "template"]},
+    "project_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+    },
+    "project_name": {"type": "string", "minLength": 1},
+    "display_name": {"type": "string", "minLength": 1},
+    "delivery_targets": {
+      "type": "array",
+      "items": {"type": "string", "minLength": 1},
+      "uniqueItems": true
+    },
+    "source_roots": {
+      "type": "array",
+      "items": {"type": "string", "minLength": 1},
+      "uniqueItems": true
+    },
+    "test_commands": {
+      "type": "array",
+      "items": {"type": "string", "minLength": 1},
+      "uniqueItems": true
+    },
+    "decisions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "status", "summary", "authorized_by"],
+        "properties": {
+          "id": {"type": "string", "minLength": 1},
+          "status": {"enum": ["proposed", "approved", "rejected", "superseded"]},
+          "summary": {"type": "string", "minLength": 1},
+          "authorized_by": {"type": ["string", "null"]}
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"mode": {"const": "product"}}, "required": ["mode"]},
+      "then": {"required": ["project_id"]}
+    }
+  ]
+}

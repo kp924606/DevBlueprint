@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "release_name": "DevBlueprint",
+  "release_version": "1.7.0",
+  "lock_path": "release/lock.json",
+  "include": [
+    ".agents/skills",
+    ".cursor/skills",
+    ".cursor/standards",
+    ".codex/config.toml",
+    ".gitattributes",
+    ".gitignore",
+    "AGENTS.md",
+    "LICENSE",
+    "README.md",
+    "config",
+    "docs",
+    "pyproject.toml",
+    "release/README.md",
+    "release/evidence/README.md",
+    "release/manifest.json",
+    "templates",
+    "tests",
+    "tools",
+    "評分方法學.md"
+  ],
+  "exclude_names": [
+    ".git",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+    "__pycache__",
+    ".agent-output",
+    ".tmp"
+  ],
+  "exclude_globs": [
+    "*.pyc",
+    "*.pyo",
+    "*.zip",
+    "*.local.json",
+    "reports/local/**",
+    "release/lock.json",
+    "release/evidence/*.json",
+    "release/evidence-sidecar/**"
+  ]
+}

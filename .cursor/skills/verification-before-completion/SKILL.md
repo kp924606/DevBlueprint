@@ -1,0 +1,79 @@
+---
+name: verification-before-completion
+description: Use only when explicitly invoked, when the user asks to assess a handoff already delivered before the current request, or at completion delivery for authorized artifact changes. Without one of these triggers, skip review-only, diagnosis-only, and planning-only work; producing this task's review approach or result, or reporting gaps, is not assessing an existing delivery.
+---
+
+# Verification Before Completion
+
+```text
+purpose_problem=agents claim total completion from stale, narrow, failed, skipped, or shape-only evidence
+purpose_beneficiary=developers and users receiving changed artifacts
+purpose_outcome=every requested outcome and coupled consumer has fresh proportional evidence or an explicit gap
+purpose_trigger_boundary=explicit invocation, existing-handoff review, or completion decision before this task hands off changed artifacts
+purpose_non_goals=not task state, a second acceptance source, or a substitute for product runtime validation
+purpose_why_skill_not_rule_hook_command_agentsmd=completion procedure is progressive; the Always contract owns the invariant and Hooks remain disabled
+purpose_reuse_case=code, configuration, scripts, documentation, migrations, UI, and tests
+purpose_owner=base-project-maintainer
+purpose_review_or_retirement_signal=review after a false completion, stale-evidence acceptance, or new delivery surface
+purpose_disposition=retain
+```
+
+## Activation boundary
+
+An existing handoff is an already-produced delivery the user asks you to assess.
+That delivery must exist before the user's assessment request; the response
+this task is about to produce is not such a delivery.
+A report you will write for the current read-only review is not an existing
+handoff. Reporting gaps or unverified status follows the shared contract and
+does not by itself activate this Skill. When authorized artifact changes reach
+completion delivery, use this Skill even if the final verification and reporting
+step itself is read-only.
+
+## Iron rule
+
+No fresh full-scope evidence, no total completion claim.
+
+## Workflow
+
+1. List every user-requested outcome and every proven coupled consumer.
+2. Map each item to a behavioral command or explicit manual observation.
+3. Run checks after the final related edit and read the real output.
+4. Review the full diff and map each changed file to an item.
+5. Separate pass, fail, skipped, unavailable, and unverified.
+6. Review as a skeptical maintainer: actual request, unrelated changes,
+   compatibility, edge cases, rollback, generated residue, and long-term owner.
+7. Confirm the handoff did not add governance state, project Hooks, automatic
+   follow-up, or similar workflow side effects unless the user explicitly asked
+   for that separately reviewed behavior.
+8. Treat `git commit`, `git push`, publication, deployment, messages, and other
+   external writes as separate actions requiring explicit user authorization;
+   a verified local change or handoff request does not imply that authority.
+
+For a bug, capture RED and GREEN with the same or equivalent reproduction.
+Static checks prove static properties only. Unit mocks do not prove a live API,
+database, browser, device, installer, or external integration.
+
+## No side-effect bookkeeping
+
+Keep the checklist in the active conversation or the user's existing task
+artifact. Do not create a governance ledger, `state.json`, prompt log, or
+verification log merely to make a gate pass. Do not auto-submit a follow-up.
+
+## Failure handling
+
+- Required check fails → fix and rerun, or report that item incomplete.
+- Environment/tool unavailable → name the missing condition and strongest
+  substitute; never upgrade it to pass.
+- Shared target changed → verify cleanup on success and failure; present or
+  unknown residue blocks total completion.
+- Evidence predates the final related edit → stale; rerun it.
+
+## Final evidence
+
+```text
+Requirement | Check/observation | Result | Residual risk
+```
+
+If any row lacks a passing result, say the work is partial and identify the row.
+Never hide a failure behind a green aggregate command, use a narrow check to
+cover untested consumers, or repeat unchanged Boundary/Success ceremony.

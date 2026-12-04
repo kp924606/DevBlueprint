@@ -1,0 +1,13 @@
+# Stabilize release text bytes across Windows checkouts (core.autocrlf=true).
+* text=auto eol=lf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.zip binary
+*.exe binary
+*.dll binary
+*.node binary

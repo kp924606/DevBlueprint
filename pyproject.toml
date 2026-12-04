@@ -1,0 +1,13 @@
+[project]
+name = "devblueprint-governance-base"
+version = "1.7.0"
+description = "Reusable Cursor and Codex governance base without blocking hooks"
+requires-python = ">=3.11"
+
+[project.optional-dependencies]
+dev = ["pytest>=8,<9"]
+
+[tool.pytest.ini_options]
+addopts = "-ra"
+testpaths = ["tests"]
+python_files = ["test_*.py"]
