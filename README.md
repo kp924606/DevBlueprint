@@ -1,14 +1,38 @@
-# DevBlueprint
+<p align="center">
+  <img src="docs/assets/devblueprint-icon.png" alt="DevBlueprint icon: a jade totem unfolding from a seed into a foundation" width="120">
+</p>
 
-**A project template for teams building with Cursor and Codex.**
+<h1 align="center">DevBlueprint</h1>
+
+<p align="center"><strong>A project template for teams building with Cursor and Codex.</strong></p>
+
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-0057b8?style=flat&amp;labelColor=334155" alt="License: MIT"></a>
+  <a href="#quick-start"><img src="https://img.shields.io/badge/Python-3.11%2B-0f766e?style=flat&amp;labelColor=334155" alt="Requires Python 3.11 or later"></a>
+  <a href="#roles-skills-and-handoff"><img src="https://img.shields.io/badge/Agents-Cursor%20%2B%20Codex-4338ca?style=flat&amp;labelColor=334155" alt="Agent hosts: Cursor and Codex"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/kp924606/DevBlueprint/releases/tag/v1.7.0-rc.2"><img src="https://img.shields.io/badge/Release-v1.7.0--rc.2-075985?style=flat&amp;labelColor=334155" alt="Release: v1.7.0-rc.2 (prerelease)"></a>
+  <a href="#quick-start"><img src="https://img.shields.io/badge/OS-Windows%20%2B%20POSIX-176451?style=flat&amp;labelColor=334155" alt="Platforms: Windows and POSIX"></a>
+  <a href="release/README.md"><img src="https://img.shields.io/badge/Archive-ZIP%20%2B%20SHA256-445276?style=flat&amp;labelColor=334155" alt="Release archive: ZIP and SHA-256 checksum"></a>
+</p>
 
 Start with shared agent instructions, six task-specific Skills, and reusable
 workflows for requirements, architecture, coding, and QA. Give both tools the
 same expectations for who owns a change, which parts of the product it affects,
 and which checks prove it works. Keep your team's existing stack and build tools.
 
-[Quick start](#quick-start) · [Role prompts](#roles-skills-and-handoff) ·
+[Architecture](#architecture) · [Quick start](#quick-start) ·
+[Role prompts](#roles-skills-and-handoff) ·
 [Coding style](docs/governance/CODING-STYLE.md) · [MIT License](LICENSE)
+
+## Architecture
+
+<img src="docs/assets/devblueprint-architecture.png" alt="Architecture overview: DevBlueprint foundation with agent rules, role prompts, and specs flows into template adoption for a new or existing project, then into a Cursor and Codex workflow from requirements through design, build, and QA" width="960">
+
+Adopt the template once, then keep using the same foundation while you plan and
+ship work in Cursor and Codex.
 
 ## Quick start
 
