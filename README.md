@@ -1,74 +1,101 @@
 # DevBlueprint
 
-DevBlueprint is a reusable Cursor／Codex governance base. It keeps humans and
-agents on the same success standard without project-layer blocking Hooks.
+**A project template for teams building with Cursor and Codex.**
 
-This GitHub repository preserves the new-repo `LICENSE` and Git history. Template
-assets are selectively imported from a frozen upstream source checkout; one-off
-audit reports and formal Host receipts are not part of the public Git／ZIP.
+Start with shared agent instructions, six task-specific Skills, and reusable
+workflows for requirements, architecture, coding, and QA. Give both tools the
+same expectations for who owns a change, which parts of the product it affects,
+and which checks prove it works. Keep your team's existing stack and build tools.
 
-## Core guarantees
+[Quick start](#quick-start) · [Role prompts](#roles-skills-and-handoff) ·
+[Coding style](docs/governance/CODING-STYLE.md) · [MIT License](LICENSE)
 
-- Clear change／fix／build requests authorize in-scope local read, edit, and
-  non-destructive verification; do not re-ask for confirmation.
-- Answer／review／diagnose／plan work is not expanded into unrequested implementation.
-- Find direct owners and consumers first; required A／B／C follow-through stays in
-  scope, unrelated D／E does not.
-- Collect completion evidence only after the last relevant edit.
-- No project-layer blocking Hooks, governance ledger, `state.json`, or automatic
-  follow-up.
-- Git commit／push, external writes, destructive ops, and real scope expansion
-  need separate explicit authority.
+## Quick start
 
-## Quick acceptance
+Use Git and Python 3.11 or later on Windows or a POSIX system. The bootstrap and
+release tools use the Python standard library. Clone the repository and check
+its release lock.
 
-Requires Python 3.11+ and pytest. Tools use the Python standard library; pytest
-is test-only.
+```sh
+git clone https://github.com/kp924606/DevBlueprint.git
+cd DevBlueprint
+python -B tools/release.py verify
+```
+
+### Start a new project
+
+```sh
+python -B tools/bootstrap.py --destination ../example-app --project-id example-app --project-name ExampleApp --display-name "Example App"
+```
+
+Choose a destination that does not exist yet. Bootstrap creates the project
+profile, initial architecture contracts, and a project-specific traceability
+matrix. Open the new folder in Cursor or Codex and start by filling in the
+[requirements template](docs/public-spec/需求規格.md). The
+[adoption guide](docs/governance/ADOPTION.md) walks through the next steps.
+
+### Adopt in an existing repository
+
+Start with the [template adoption Skill](.agents/skills/template-adoption/SKILL.md).
+Compare the template with your existing agent instructions, specs, and test
+commands. Merge the relevant pieces and verify the result with your project's
+build and acceptance tests.
+
+## Roles, Skills, and handoff
+
+Use the role prompts to carry requirements into design, implementation, and QA.
+Each prompt names the expected inputs and what the next role needs.
+
+| Role | What it hands off |
+| --- | --- |
+| [Systems Analyst (SA)](docs/templates/roles/SA.md) | Agreed requirements, acceptance criteria, and open decisions |
+| [System Designer (SD)](docs/templates/roles/SD.md) | Architecture decisions and contracts for implementation |
+| [Programmer (PG)](docs/templates/roles/PG.md) | Implementation, consumer changes, and test evidence |
+| [Quality Assurance (QA)](docs/templates/roles/QA.md) | Acceptance results and unresolved gaps |
+
+The [handoff example](docs/templates/roles/examples/minimal-handoff.md) shows how
+Codex and Cursor can share one task while keeping the implementation and its
+verification traceable.
+
+[AGENTS.md](AGENTS.md) defines the shared rules, including work boundaries and
+completion evidence. Both [Cursor](.cursor/skills/) and [Codex](.agents/skills/)
+have the same six Skills.
+
+| Task | Skill |
+| --- | --- |
+| Find everything a change affects | [Impact analysis](.agents/skills/impact-analysis-before-change/SKILL.md) |
+| Implement a complete, maintainable change | [Implementation quality](.agents/skills/implementation-quality/SKILL.md) |
+| Apply a product contract | [Public specifications](.agents/skills/public-spec-apply/SKILL.md) |
+| Reproduce and isolate a failure | [Systematic debugging](.agents/skills/systematic-debugging/SKILL.md) |
+| Adopt the base in an existing repository | [Template adoption](.agents/skills/template-adoption/SKILL.md) |
+| Check evidence before handing off | [Completion verification](.agents/skills/verification-before-completion/SKILL.md) |
+
+See the [public specification templates](docs/public-spec/) and
+[coding style guide](docs/governance/CODING-STYLE.md) for reusable project
+standards. Some linked reference guides and templates are written in Chinese.
+
+## Verify a release candidate
+
+The public checkout contains the reusable assets. Maintainers keep the four
+audit receipts in a separate evidence directory and import them into an
+isolated checkout of the candidate. To collect or review receipts, follow the
+[Host verification guide](docs/governance/HOST-SMOKE.md). To check an existing
+receipt set tied to the candidate, run the commands below in that isolated
+checkout.
 
 ```powershell
-Set-Location <repository-root>
-# Operator-selected complete cursor-agent build dir (vetted CMD/PS1 + native node/index)
-$env:DEVBLUEPRINT_CURSOR_AGENT_DIR = "<cursor-agent-build-dir>"
+$env:DEVBLUEPRINT_CURSOR_AGENT_DIR = "C:/path/to/installed-cursor-agent-build"
+$env:PYTHONDONTWRITEBYTECODE = "1"
+python -B tools/evidence_sidecar.py materialize --sidecar "C:/path/to/release-evidence" --root .
 python -m pip install "pytest>=8,<9"
-python tools/release.py verify
-python -m pytest -q
-python tools/host_smoke.py verify --output release/evidence/host-smoke.json --cursor-model auto
-python tools/audit.py --root .
+python -B tools/audit.py --root . --json
 ```
 
-Formal Host capture／review／verify／audit must share the same process PATH via
-`DEVBLUEPRINT_CURSOR_AGENT_DIR`. Choose the complete installed build locally; do
-not commit machine-fixed home or version paths. Do not change boot-protocol
-hashes, relax attestation, promote staged installs, or mutate the operator
-global PATH.
+The formal audit runs the regression suite from a clean copy of the release
+ZIP. Keep Host runtimes, package output, and evidence outside the checkout you
+commit from. See the [packaging guide](release/README.md) and
+[scoring criteria](docs/governance/SCORING.md).
 
-Receipt JSON files are not packaged in public ZIP／Git. Materialize them into an
-acceptance worktree from an external sidecar before Host verify／audit:
+## License
 
-```powershell
-python tools/evidence_sidecar.py materialize --sidecar <sidecar-root> --root <repository-root>
-```
-
-## Adopt as a product base
-
-1. Verify the source lock: `python tools/release.py verify`.
-2. Bootstrap a destination that does **not** already exist:
-   [`docs/governance/ADOPTION.md`](docs/governance/ADOPTION.md).
-3. Fill `.project-profile.json`, L1, 追溯矩陣, and public-spec requirements.
-4. Dispatch shared SA／SD／PG／QA prompts from
-   [`docs/templates/roles/`](docs/templates/roles/).
-5. Keep existing product owners; run product-native `test_commands`
-   ([`CODING-STYLE.md`](docs/governance/CODING-STYLE.md)).
-
-## Main entry points
-
-- Contract: [`AGENTS.md`](AGENTS.md)
-- Authority: [`docs/governance/AUTHORITY.md`](docs/governance/AUTHORITY.md)
-- Adoption: [`docs/governance/ADOPTION.md`](docs/governance/ADOPTION.md)
-- Coding style: [`docs/governance/CODING-STYLE.md`](docs/governance/CODING-STYLE.md)
-- Host smoke: [`docs/governance/HOST-SMOKE.md`](docs/governance/HOST-SMOKE.md)
-- Scoring: [`docs/governance/SCORING.md`](docs/governance/SCORING.md)
-- Methodology: [`評分方法學.md`](評分方法學.md)
-- Release: [`release/README.md`](release/README.md)
-- Role prompts: [`docs/templates/roles/`](docs/templates/roles/)
-- Public spec: [`docs/public-spec/`](docs/public-spec/)
+DevBlueprint is available under the [MIT License](LICENSE).

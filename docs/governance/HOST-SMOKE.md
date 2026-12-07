@@ -22,6 +22,11 @@ boot-protocol hash、放寬 attestation、執行 staged promotion，也不要改
 # 0. 共用前置 PATH：由操作者在本機選定「完整」cursor-agent build 目錄
 # （含 vetted CMD/PS1 與 native node.exe/index.js）。勿把本機固定路徑寫進公開 repo。
 $env:DEVBLUEPRINT_CURSOR_AGENT_DIR = "<cursor-agent-build-dir>"
+$env:PYTHONDONTWRITEBYTECODE = "1"
+
+# 先完成程式與文件變更、重建 release lock，再凍結本次驗收提交。
+# 以下命令均在同一提交的隔離驗收副本執行。
+python tools/release.py verify
 
 # 1. 代表性唯讀檢查；不建立或更新 receipt
 python tools/host_smoke.py preflight --codex-model gpt-5.6-terra --cursor-model auto
@@ -38,12 +43,11 @@ python tools/host_smoke.py verify --output release/evidence/host-smoke.json --cu
 # 5. 再建立逐 Rule／Skill final re-score worksheet；由第三個獨立 reviewer 填寫
 python tools/audit.py --asset-review-scaffold release/evidence/agent-assets-independent-review.json
 
-# 6. 所有程式、文件與 evidence 變更完成後，最後重建並驗證 release lock
-python tools/release.py lock
+# 6. 複核完成後再次核對凍結提交的 release lock
 python tools/release.py verify
 
-# 7. 完整工件評分；E5 真實產品任務仍獨立標示
-python -m pytest -q -p no:cacheprovider
+# 7. 由 audit 在解壓後的乾淨副本執行完整回歸及工件評分
+# E5 真實產品任務仍獨立標示。
 python tools/audit.py --root . --json
 ```
 
@@ -81,7 +85,7 @@ feature 與 MCP command/args/enabled_tools 設定；0.162.0-alpha.17.2 的實際
 [Build skills](https://learn.chatgpt.com/docs/build-skills) 則區分 metadata 與選用後正文的 progressive disclosure。
 這些來源支持所用能力，不直接證明本 runner 在任一帳戶或 Host 版本已實測通過。
 正式 record 可把 Host 執行 profile 固定到操作者本機已安裝、已核對的 Codex 完整 build
-（建議置於被 Git／manifest 忽略的本機 runtime 目錄）；Host 執行檔不進入 ZIP。
+（建議置於 checkout 外的本機 runtime 目錄，勿放進 repository 工作樹）；Host 執行檔不進入 ZIP。
 Host-spec snapshot 只保存當次核准摘要與 hash；官方來源日期／owner 比較以當次 snapshot 為準。
 CLI help 與 feature 檢查不能替代同基線完整真機矩陣及獨立審查。
 

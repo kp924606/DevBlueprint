@@ -2,7 +2,7 @@
 
 正式 Host／資產證據只寫入下列四個 **canonical** 路徑。公開 Git 歷史與 release ZIP
 **不包含**實際收據內容；收據僅存在於隔離驗收工作複本，或獨立命名的
-`release-evidence-sidecar/`（倉庫外／被 ignore 的 sidecar）。
+`release-evidence-sidecar/`（倉庫外／由 release manifest 排除的 sidecar）。
 
 | Canonical path | Purpose |
 |---|---|

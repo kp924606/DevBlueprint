@@ -10,8 +10,8 @@ python tools/release.py verify
 # 明確維護版本時才更新 lock
 python tools/release.py lock
 
-# 驗證後產生可重現 zip；輸出路徑必須明確指定
-python tools/release.py package --output DevBlueprint-<version>.zip
+# 驗證後產生可重現 zip；輸出路徑必須在 checkout 外且明確指定
+python tools/release.py package --output <outside-checkout>/DevBlueprint-<version>.zip
 ```
 
 套件只包含 `manifest.json` 明列的檔案，排除 `.git`、cache、bytecode、local report、
@@ -20,8 +20,8 @@ python tools/release.py package --output DevBlueprint-<version>.zip
 每個檔案實際讀取時再次核對 lock，完成複製後再驗來源；驗鎖後發生的競態變更會中止且不
 發布半成品。四個 canonical evidence 路徑仍由工具寫入，但公開 Git／ZIP 不含收據位元組；
 驗收工作複本需從獨立 sidecar materialize。任意非 canonical output 會被拒絕。
-最後一個程式、文件或 evidence 編輯完成後才執行 `lock`；之後任何受保護檔案變更都必須
-重新 lock，不能以舊 lock 繼續打包。正式 Host 流程共用
+程式與文件定稿後執行 `lock`，再凍結提交進入驗收。之後若修改受保護檔案，須重新建立
+lock 並確認受影響的驗收證據。正式 Host 流程共用
 `DEVBLUEPRINT_CURSOR_AGENT_DIR` 與 `--cursor-model auto`。
 
 `release/evidence/host-smoke.json` 是明確發行稽核的 schema 11 真機收據；它包含 root/subdir
@@ -58,10 +58,9 @@ path/digest 摘要，不保存正文或 call/request id。Probe 停用 shell_too
 該版 shell_tool=false 仍在原生 shell handler 註冊前返回；其他 utility 工具可能存在，
 behavior telemetry 僅接受上述 reader 的實際調用。不修改全域或專案設定。
 這是 capability-assisted evidence，不是預設 native body loading 的保證。
-正式 Host 執行 profile 由操作者在本機選定已核對的完整 Codex build；本機 runtime 目錄應被
-Git／manifest 忽略，不納入 release ZIP，也不下載、安裝或改寫全域設定。host-spec-snapshot
-只記錄當次官方來源／native 相容摘要；完整真機 receipt 仍須重新取得並獨立審查。
-
+正式 Host 執行 profile 由操作者在本機選定已核對的完整 Codex build；請將該 runtime
+放在 checkout 外的本機目錄，不納入 release ZIP，也不下載、安裝或改寫全域設定。
+host-spec-snapshot 只記錄當次官方來源／native 相容摘要；完整真機 receipt 仍須重新取得並獨立審查。
 
 Receipt 新增 reader、inventory checker、共用排除語義的 release consumer 與 first-party Agent inventory 的 hash 綁定；深層未評估
 `AGENTS.md`／override、legacy Rule／`.mdc`、orphan Agent Skill、project Hooks 與治理 state 都拒絕。

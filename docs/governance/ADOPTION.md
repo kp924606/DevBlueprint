@@ -45,12 +45,12 @@ bootstrap 不建立目標的 `release/lock.json`；產品身分、需求、L1 �
 
 ## 4. 分開驗證來源與目標產品
 
-以下命令只在來源 repository 或未經修改的來源 release copy 執行，不是在 bootstrap 後的目標產品：
+在來源提交的隔離驗收副本匯入與該提交相符的四份證據，再執行正式稽核。
+取證及環境設定請見 [Host 驗收指南](HOST-SMOKE.md)。
 
 ```powershell
-Set-Location <repository-root>
-python -m pytest -q
-python tools/audit.py --root .
+python -B tools/evidence_sidecar.py materialize --sidecar "C:/path/to/release-evidence" --root .
+python -B tools/audit.py --root . --json
 ```
 
 來源 audit 必須實際通過，才能宣稱採用「已驗證的可釋出基底」；未通過或缺證據時如實標記來源保證
