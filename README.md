@@ -88,6 +88,9 @@ $env:DEVBLUEPRINT_CURSOR_AGENT_DIR = "C:/path/to/installed-cursor-agent-build"
 $env:PYTHONDONTWRITEBYTECODE = "1"
 python -B tools/evidence_sidecar.py materialize --sidecar "C:/path/to/release-evidence" --root .
 python -m pip install "pytest>=8,<9"
+python tools/release.py verify
+# Optional when diagnosing a regression in this checkout.
+python -m pytest -q
 python -B tools/audit.py --root . --json
 ```
 

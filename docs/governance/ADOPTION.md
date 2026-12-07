@@ -49,8 +49,13 @@ bootstrap 不建立目標的 `release/lock.json`；產品身分、需求、L1 �
 取證及環境設定請見 [Host 驗收指南](HOST-SMOKE.md)。
 
 ```powershell
+Set-Location <repository-root>
+$env:PYTHONDONTWRITEBYTECODE = "1"
 python -B tools/evidence_sidecar.py materialize --sidecar "C:/path/to/release-evidence" --root .
-python -B tools/audit.py --root . --json
+python tools/release.py verify
+# 需在此副本診斷回歸失敗時，才單獨執行 pytest。
+python -m pytest -q
+python tools/audit.py --root .
 ```
 
 來源 audit 必須實際通過，才能宣稱採用「已驗證的可釋出基底」；未通過或缺證據時如實標記來源保證
