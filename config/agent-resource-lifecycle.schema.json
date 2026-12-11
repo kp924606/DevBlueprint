@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Agent resource lifecycle policy",
+  "type": "object",
+  "required": ["schema_version", "phases"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {"type": "integer", "const": 1},
+    "phases": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {"pattern": "\\S"},
+      "additionalProperties": {
+        "type": "object",
+        "required": ["allow_retained"],
+        "additionalProperties": false,
+        "properties": {
+          "allow_retained": {"type": "boolean"},
+          "retained_kinds": {
+            "type": "array",
+            "items": {"type": "string", "pattern": "\\S"},
+            "uniqueItems": true
+          }
+        }
+      }
+    }
+  }
+}

@@ -38,6 +38,8 @@ bootstrap 不建立目標的 `release/lock.json`；產品身分、需求、L1 �
 
 `docs/public-spec` 是跨專案約束與範本，不代表衍生專案已實作任何 DB、API、UI、部署或安全功能。以 ADR 記錄技術選型，移除不適用領域並留下 N/A 理由。
 
+需要在工作完成或暫停時核對專案所擁有的資源，可依 [Agent 資源收尾接入指南](RESOURCE-LIFECYCLE.md) 設定政策及觀察端。
+
 既有產品合法的 Rules／Skills、build／test／deploy 與架構 owner 要透過碰撞、相容性與風險決策保留，
 不要為了符合來源的「六 Skills／空 Rules」清單就刪除。該清單只界定本基底發行時已評估的來源；
 採用或擴充後由人明確依 standards 重評產品實際 inventory，保持每個關切只有一個權威。
