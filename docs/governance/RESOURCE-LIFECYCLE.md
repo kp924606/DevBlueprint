@@ -44,6 +44,28 @@ def finish_report(policy, verified_resource_id, observed_state):
 
 ## 釋放後重查
 
-將 `next_action` 當作提示。停止服務、刪除工作樹或釋放名額之前，仍由專案的操作程式核對當次擁有者、執行個體和授權。對 Docker 等資源，先核對端點及資源標籤。需要清理的項目處理完後，重新觀察並呼叫 `closeout_report`。
+當專案需要讓工作與回收走同一入口，可選用 [共用收尾模組](../../tools/resource_closeout.py)。`closeout_report` 與既有政策繼續提供結案判定。新模組接受呼叫端提供的資源範圍、已核准的資源與操作介面。
 
-例如，採用此函式的 MVD 工作樹流程仍由原有的 supervisor、Docker 和堆疊協調器觀察及回收資源。其他專案可從自己擁有的程序控制代碼或資源登記表組裝觀察項目。更換資源種類、工作階段及保留規則時，更新專案設定和對應觀察端。
+1. 建立資源前，先登記擁有者、當次執行與端點。將登記放在不會隨資源一同移除的位置。建立流程取得確切識別後立刻補入登記，即使後續初始化可能失敗。測試資源若有獨立的生命週期，為它登記自己的執行，讓共用服務照常運作。
+2. 觀察介面以 `ResourceScope(owner, run, endpoint)` 查詢實況。只有已核對同一端點與範圍，而且盤點涵蓋整個範圍時，才標示 `Inventory.complete=True`。查詢失敗或範圍不明時，回傳不完整的盤點或回報錯誤。
+3. 將外部授權涵蓋的 `ResourceRef(kind, identity)` 依安全釋放順序傳入。識別應對應確切執行個體，使用可區分資源重建的識別。每次實際操作時，釋放介面再核對身分、權限與相依資源。操作介面無法同時確保身分與寫入安全時，保留資源並回報有待處理。
+4. 用 `run_with_closeout` 把工作和收尾組合在一起。工作正常回傳、回傳非零狀態或拋出例外時都會執行收尾。兩邊都拋出例外時，收尾錯誤保留原工作錯誤為原因。程序遭作業系統強制終止後，由下一次執行依原登記和實況續作。
+5. `reconcile_resources` 在每次變更後重新觀察，確認該資源確實消失且其他項目符合預期，最後回傳已核對的空盤點。重跑時會略過已確認不存在的資源。遇到未核准項目、身分不符、盤點不完整或資源發生意外變動，停止本次作業並保留仍待處理的項目。以現有 `closeout_report` 判定工作階段的資源是否全數釋放，或是否符合保留政策。
+
+```python
+from tools.resource_closeout import reconcile_resources, run_with_closeout
+
+
+def run_and_close(plan, adapter, work):
+    def closeout():
+        return reconcile_resources(
+            plan.scope,
+            plan.approved,
+            observe=adapter.observe,
+            release=adapter.release,
+        )
+
+    return run_with_closeout(work, closeout)
+```
+
+採用端從設定或登記取得 `plan.scope` 和 `plan.approved`，並選用該資源的觀察與釋放介面。換成程序、暫存檔或其他資源時，調整計畫與介面即可沿用上述收尾流程。將工作回傳值和實際盤點分開記錄，讓操作員同時看見工作結果和資源狀態。
