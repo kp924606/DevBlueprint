@@ -24,6 +24,8 @@ def test_host_contracts_are_generated_from_one_source():
         "process-green",
         "真實瀏覽器觀察",
         "宣稱 AI 輔助能力或效益前",
+        "AGENT-HANDOFF",
+        "盤點異常時先寫可觀察成功標準",
     ):
         assert marker in canonical
         assert marker in agents
@@ -40,7 +42,10 @@ def test_methodology_inventory_maps_four_codex_themes():
     ):
         assert f"| {theme} |" in text
         assert "STRUCTURAL" in text.split(f"| {theme} |", 1)[1].split("\n", 1)[0]
-    assert "METHODOLOGY-INVENTORY-2026-12.md" in (
-        ROOT / "docs" / "governance" / "AGENT-CONTRACT.md"
-    ).read_text(encoding="utf-8")
+    contract = (ROOT / "docs" / "governance" / "AGENT-CONTRACT.md").read_text(encoding="utf-8")
+    assert "METHODOLOGY-INVENTORY-2026-12.md" in contract
     assert "名稱集合不變" in text
+    assert (ROOT / "docs" / "governance" / "AGENT-HANDOFF.md").is_file()
+    assert (ROOT / "docs" / "templates" / "ai-capability-benefit-inventory.md").is_file()
+    assert "ai-capability-benefit-inventory.md" in contract
+    assert "AGENT-HANDOFF.md" in contract

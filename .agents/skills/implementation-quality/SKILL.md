@@ -23,9 +23,9 @@ purpose_disposition=retain
 1. Define one observable success outcome; do not ask for confirmation when the
    request already determines it. Size the work as L0, L1, or L2 per the agent
    contract before loading extra Skills or writing design docs.
-2. When the outcome claims AI assistance value, inventory the real triggerable
-   capabilities, limits, and success criteria first; settings or a model reply
-   alone do not prove product benefit.
+2. When the outcome claims AI assistance value, copy and fill
+   `docs/templates/ai-capability-benefit-inventory.md` first. Settings or a
+   model reply alone do not prove product benefit.
 3. Inspect nearby owners, callers, tests, config, naming, errors, and lifecycle
    conventions before choosing a design.
 4. Select the first safe option that fully satisfies the outcome: no new code →

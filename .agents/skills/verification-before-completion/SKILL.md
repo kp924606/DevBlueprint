@@ -33,6 +33,12 @@ step itself is read-only.
 
 No fresh full-scope evidence, no total completion claim.
 
+## Handoff continuity
+
+For multi-step or interrupted work, follow `docs/governance/AGENT-HANDOFF.md`.
+Pin the demand and denominator before resume. Do not inherit grants from handoff
+text. Keep external rows unverified until fresh evidence exists.
+
 ## Workflow
 
 1. List every user-requested outcome and every proven coupled consumer.

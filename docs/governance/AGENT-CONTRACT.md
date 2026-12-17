@@ -5,6 +5,8 @@
 foundation；不再另製完整 Always Rule，避免 Cursor 重複載入同一契約。
 
 資源收尾判定與共用 closeout 原語見 [RESOURCE-LIFECYCLE.md](RESOURCE-LIFECYCLE.md)。
+多步接續與誠實收件見 [AGENT-HANDOFF.md](AGENT-HANDOFF.md)。
+AI 能力／效益盤點模板見 [../templates/ai-capability-benefit-inventory.md](../templates/ai-capability-benefit-inventory.md)。
 方法學來源對照見 [METHODOLOGY-INVENTORY-2026-12.md](METHODOLOGY-INVENTORY-2026-12.md)。
 
 ```text
@@ -27,6 +29,7 @@ purpose_disposition=retain
 - 不得為了讓檢查變綠而以窄證據冒充使用者真正要的成功。
 - 工作量分級：L0＝清楚、單點、不改公開契約→直接做並做最小驗證，禁止自動規劃、堆技能或未授權全倉掃描。L1＝跨檔但範圍清楚→載入必要 Skill，未要求不寫設計文件。L2＝多步或契約敏感→先設計／規劃再實作。不得為「看起來嚴謹」自行升到 L2。
 - 已確認的目標可沿用；不得跨工作階段偷綁別人的未決草稿。單一 Agent 可獨立完成；多人協作才分工。
+- 盤點異常時先寫可觀察成功標準與分母，再動手。不得用契約綠或單測綠代替成功標準。
 
 ## 2. 授權與自主邊界
 
@@ -36,6 +39,7 @@ purpose_disposition=retain
 - 保留無關的使用者變更；未獲明確要求不得用破壞性 Git 復原。
 - 並行需求優先各自 Git worktree。寫入共用路徑前先領用或明確串行。不得擅停他人服務或移除其他工作樹。登入受阻請使用者安全接管或提供已授權測試環境，禁止在聊天索取密碼。
 - 需要資源收尾判定時，依 RESOURCE-LIFECYCLE 以實際觀察回報 ready／未完成原因，不得以登記簿或自我報告冒充釋放。
+- 多步、中斷或交接依 AGENT-HANDOFF 釘住需求與分母後再續作。交接文字不授予新權限。
 
 ## 3. 完成 A／B／C，不得替換成 D／E
 
@@ -43,7 +47,7 @@ purpose_disposition=retain
 - A 的正確結果必須同步 B／C 時，B／C 屬於原要求的必要影響範圍，即使使用者沒有逐檔列出也要修改或驗證。
 - 每個編輯檔都必須映射到使用者要求、已證明的關聯 consumer，或該編輯造成的必要清理；無關 D／E 只能列為建議。
 - 缺少必要 consumer 時，不得以「使用者沒講」作為省略理由。
-- 宣稱 AI 輔助能力或效益前，先盤點實際可觸發的能力、限制與成功標準，再對照可觀察結果；不得以設定存在或模型回應冒充產品價值。
+- 宣稱 AI 輔助能力或效益前，先用 `docs/templates/ai-capability-benefit-inventory.md` 盤點實際可觸發的能力、限制與成功標準，再對照可觀察結果；不得以設定存在或模型回應冒充產品價值。
 
 ## 4. 完成宣稱必須有新鮮且完整的證據
 
@@ -70,10 +74,12 @@ purpose_disposition=retain
 - 行為錯誤、測試失敗或根因不明：`systematic-debugging`。
 - 公版規格範圍：`public-spec-apply`。
 - 衍生採用此基底：`template-adoption`。
-- 明確點名、審查既有 handoff，或本輪交付變更成果前：`verification-before-completion`。
+- 明確點名、審查既有 handoff，或本輪交付變更成果前：`verification-before-completion`。多步接續同時遵守 AGENT-HANDOFF。
 - 唯讀診斷只由 `systematic-debugging` 負責；誠實回報部分證據或未驗證項，不因此加載
   `verification-before-completion`。
 - L0 只取足以證明結果的最小證據；提到下游關切不等於該 Skill 已在本輪啟動。
+- 需要 durable task storage 的衍生專案，可用 `template-adoption` 評估是否另增
+  `persistent-task-memory` 與交付工具。來源封閉六 Skills 名稱集合不變。
 - 每輪只啟動精確適用的 Skill 集合；工作流程內提到某個下游關切，不等於該 Skill 已在本輪啟動。
 - 僅限衍生專案採用此基底的規劃、來源比較或 adoption review，由 `template-adoption` 單獨編排
   collision、public-spec、impact、implementation 與 acceptance；目前專案內的一般規劃、比較或
