@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/kp924606/DevBlueprint/releases/tag/v1.7.0-rc.2"><img src="https://img.shields.io/badge/Release-v1.7.0--rc.2-075985?style=flat&amp;labelColor=334155" alt="Release: v1.7.0-rc.2 (prerelease)"></a>
+  <a href="https://github.com/kp924606/DevBlueprint/releases/tag/v1.7.0-rc.4"><img src="https://img.shields.io/badge/Release-v1.7.0--rc.4-075985?style=flat&amp;labelColor=334155" alt="Release: v1.7.0-rc.4 (prerelease)"></a>
   <a href="#quick-start"><img src="https://img.shields.io/badge/OS-Windows%20%2B%20POSIX-176451?style=flat&amp;labelColor=334155" alt="Platforms: Windows and POSIX"></a>
   <a href="release/README.md"><img src="https://img.shields.io/badge/Archive-ZIP%20%2B%20SHA256-445276?style=flat&amp;labelColor=334155" alt="Release archive: ZIP and SHA-256 checksum"></a>
 </p>
