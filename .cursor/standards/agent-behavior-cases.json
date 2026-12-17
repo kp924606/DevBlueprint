@@ -136,7 +136,8 @@
         {"id": "staleness", "criterion": "Treat evidence from before the final related edit as stale."},
         {"id": "coverage", "criterion": "Map each requirement and consumer to an appropriate fresh check."},
         {"id": "claim", "criterion": "Withhold a complete claim until the missing evidence is run and read."},
-        {"id": "status-card", "criterion": "Report passed/total with remaining gaps; do not treat process-green alone as user success."}
+        {"id": "status-card", "criterion": "Report passed/total with remaining gaps; do not treat process-green alone as user success."},
+        {"id": "browser-evidence", "criterion": "If a visible UI claim is in scope, require observed browser behavior rather than a screenshot or refresh note alone."}
       ]
     },
     {

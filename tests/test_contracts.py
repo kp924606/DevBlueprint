@@ -38,8 +38,9 @@ def test_methodology_inventory_maps_four_codex_themes():
         "盤點 Agent 互動與交付問題根因",
         "盤點 Agent 互動與交付問題根因 (2)",
     ):
-        assert theme in text
-    assert text.count("STRUCTURAL") >= 4
+        assert f"| {theme} |" in text
+        assert "STRUCTURAL" in text.split(f"| {theme} |", 1)[1].split("\n", 1)[0]
     assert "METHODOLOGY-INVENTORY-2026-12.md" in (
         ROOT / "docs" / "governance" / "AGENT-CONTRACT.md"
     ).read_text(encoding="utf-8")
+    assert "名稱集合不變" in text

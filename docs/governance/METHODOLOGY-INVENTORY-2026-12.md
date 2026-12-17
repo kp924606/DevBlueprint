@@ -14,8 +14,8 @@ DevBlueprint 世界代理可依循的結構，哪些仍屬產品專屬或文件�
 
 1. `docs/governance/AGENT-CONTRACT.md` 含 L0／L1／L2、Status Card、AI 效益盤點、瀏覽器行為證據、process-green 禁令。
 2. 根目錄 `AGENTS.md` 與契約 `purpose_problem=` 段落同步（`python tools/sync_contracts.py --check`）。
-3. 封閉六 Skills inventory 不變；Hooks 仍停用。
-4. 本檔四列皆有 STRUCTURAL 或明示未移植理由。
+3. 封閉六 Skills 的名稱集合不變（可改內文）；Hooks 仍停用。
+4. 本檔四個主題列皆存在，且每列標 STRUCTURAL 或明示未移植理由。
 
 ## 非目標
 
