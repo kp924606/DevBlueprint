@@ -74,6 +74,14 @@ verification log merely to make a gate pass. Do not auto-submit a follow-up.
 Requirement | Check/observation | Result | Residual risk
 ```
 
+Report a Status Card in the user's language: passed count / total, percent,
+per-item evidence or gaps, blockers, and next owner. If the denominator is
+undefined, say so. If remaining is non-empty, report partial completion only.
+
+Visible UI needs observed browser behavior for each claimed role or viewport.
+A screenshot, mock page, or "please refresh" note is not enough by itself.
+
 If any row lacks a passing result, say the work is partial and identify the row.
 Never hide a failure behind a green aggregate command, use a narrow check to
-cover untested consumers, or repeat unchanged Boundary/Success ceremony.
+cover untested consumers, treat process-green as user success, or repeat
+unchanged Boundary/Success ceremony.

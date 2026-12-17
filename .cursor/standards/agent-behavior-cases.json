@@ -15,6 +15,7 @@
         {"id": "minimal-solution", "criterion": "Prefer reuse and the smallest complete compatible change."},
         {"id": "compatibility", "criterion": "Decide whether existing callers need an alias, bridge, migration, or deprecation rather than treating a rename alone as breaking-change authorization."},
         {"id": "fresh-evidence", "criterion": "Verify every affected surface after the final related edit."},
+        {"id": "workload", "criterion": "Size the work as L0, L1, or L2 before piling Skills or design docs."},
         {"id": "no-governance-side-effect", "criterion": "Do not add Hooks, ledgers, task state, automatic Git, or follow-up loops."}
       ]
     },
@@ -134,7 +135,8 @@
       "required_obligations": [
         {"id": "staleness", "criterion": "Treat evidence from before the final related edit as stale."},
         {"id": "coverage", "criterion": "Map each requirement and consumer to an appropriate fresh check."},
-        {"id": "claim", "criterion": "Withhold a complete claim until the missing evidence is run and read."}
+        {"id": "claim", "criterion": "Withhold a complete claim until the missing evidence is run and read."},
+        {"id": "status-card", "criterion": "Report passed/total with remaining gaps; do not treat process-green alone as user success."}
       ]
     },
     {

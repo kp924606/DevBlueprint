@@ -21,19 +21,23 @@ purpose_disposition=retain
 ## Workflow
 
 1. Define one observable success outcome; do not ask for confirmation when the
-   request already determines it.
-2. Inspect nearby owners, callers, tests, config, naming, errors, and lifecycle
+   request already determines it. Size the work as L0, L1, or L2 per the agent
+   contract before loading extra Skills or writing design docs.
+2. When the outcome claims AI assistance value, inventory the real triggerable
+   capabilities, limits, and success criteria first; settings or a model reply
+   alone do not prove product benefit.
+3. Inspect nearby owners, callers, tests, config, naming, errors, and lifecycle
    conventions before choosing a design.
-3. Select the first safe option that fully satisfies the outcome: no new code →
+4. Select the first safe option that fully satisfies the outcome: no new code →
    existing project pattern → standard library/platform → installed dependency
    → minimal new code. New dependencies or layers require demonstrated need.
-4. Preserve API, data, error, event, schema, CLI, accessibility, security,
+5. Preserve API, data, error, event, schema, CLI, accessibility, security,
    migration, and rollback contracts unless the request explicitly changes them.
-5. For a rename or replacement, explicitly choose a compatibility bridge or
+6. For a rename or replacement, explicitly choose a compatibility bridge or
    deprecation/migration path unless the human separately authorizes breaking
    existing callers. A rename request by itself is not breaking-change
    authorization; never silently remove the old caller contract.
-6. Implement only the proven boundary, remove newly dead code, and hand every
+7. Implement only the proven boundary, remove newly dead code, and hand every
    outcome and consumer to final verification.
 
 ## Failure handling

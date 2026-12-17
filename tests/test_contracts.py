@@ -19,6 +19,27 @@ def test_host_contracts_are_generated_from_one_source():
         "只能回報部分完成",
         "state.json",
         "implementation-quality",
+        "L0＝清楚",
+        "Status Card",
+        "process-green",
+        "真實瀏覽器觀察",
+        "宣稱 AI 輔助能力或效益前",
     ):
         assert marker in canonical
         assert marker in agents
+
+
+def test_methodology_inventory_maps_four_codex_themes():
+    path = ROOT / "docs" / "governance" / "METHODOLOGY-INVENTORY-2026-12.md"
+    text = path.read_text(encoding="utf-8")
+    for theme in (
+        "盤點 AI 輔助能力並評估效益",
+        "盤點異常並確認成功標準",
+        "盤點 Agent 互動與交付問題根因",
+        "盤點 Agent 互動與交付問題根因 (2)",
+    ):
+        assert theme in text
+    assert text.count("STRUCTURAL") >= 4
+    assert "METHODOLOGY-INVENTORY-2026-12.md" in (
+        ROOT / "docs" / "governance" / "AGENT-CONTRACT.md"
+    ).read_text(encoding="utf-8")
