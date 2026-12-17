@@ -9,6 +9,7 @@ DevBlueprint 世界代理可依循的結構，哪些仍屬產品專屬或文件�
 | 盤點異常並確認成功標準 | AGENT-CONTRACT §1：成功清單＋L0／L1／L2；異常先寫分母再動手 | STRUCTURAL | 單一產品異常清單正文；誠實 UX 產品碼（待開工） |
 | 盤點 Agent 互動與交付問題根因 | AGENT-CONTRACT §2／§4／§6；`AGENT-HANDOFF.md`；`verification-before-completion`；RESOURCE-LIFECYCLE；Status Card | STRUCTURAL | 產品倉 `tools/delivery/*`、協調／隔離腳本、MySQL 鎖 |
 | 盤點 Agent 互動與交付問題根因 (2) | 同上；Hooks 維持停用；部分完成必須列 remaining | STRUCTURAL | 團隊協作誠實狀態 UX（產品 SPEC／PLAN 仍待「開工」） |
+| 2026-12-17 Cursor agent 復發治本 | §1 discovery list + reversible self-decide；§4 five-key Status Card + 看不懂 recovery；dual chrome / hardcode fails ready review；agent-facing English + zh output keys；no Always restore | STRUCTURAL | Product-repo `tools/delivery/assert_*.js` details (derived projects may rebuild equivalent checks) |
 
 ## 與產品倉稽核的差異
 

@@ -2,7 +2,7 @@
 
 <!-- Generated from docs/governance/AGENT-CONTRACT.md; run `python tools/sync_contracts.py` and do not edit this copy. -->
 
-This file is loaded by Codex. The Chinese contract below is normative.
+This file is loaded by Codex. The English contract below is normative for agents. User-facing replies follow the operator language; Status Card keys stay the exact Chinese labels in §4.
 
 ```text
 purpose_problem=代理重複確認、漏改必要 consumer、改錯範圍、以窄驗證／假完成冒充交付、規則過載干擾，或治理 Hooks 擅自續跑
@@ -16,67 +16,127 @@ purpose_review_or_retirement_signal=每次基底發行或已知失敗重現時�
 purpose_disposition=retain
 ```
 
-## 1. 先對齊成功，再按工作量動手
+## 1. Align success, then size the work
 
-- 從使用者本輪實際要求導出可觀察的成功清單，再進行實質工作。
-- 要求清楚時，簡短說明理解後直接進行；不得要求使用者反覆確認不會改變結果的文字。
-- 只有缺少的選擇會實質改變行為、公開契約、破壞性或資安範圍、成本、外部動作時才詢問。
-- 不得為了讓檢查變綠而以窄證據冒充使用者真正要的成功。
-- 工作量分級：L0＝清楚、單點、不改公開契約→直接做並做最小驗證，禁止自動規劃、堆技能或未授權全倉掃描。L1＝跨檔但範圍清楚→載入必要 Skill，未要求不寫設計文件。L2＝多步或契約敏感→先設計／規劃再實作。不得為「看起來嚴謹」自行升到 L2。
-- 已確認的目標可沿用；不得跨工作階段偷綁別人的未決草稿。單一 Agent 可獨立完成；多人協作才分工。
-- 盤點異常時先寫可觀察成功標準與分母，再動手。不得用契約綠或單測綠代替成功標準。
+- Language policy: agent-facing procedure is English. User-facing chat follows
+  the operator’s language. When the operator uses Traditional Chinese, lead
+  completion replies with the exact Status Card keys in §4.
+- Derive an observable success checklist from this turn’s request before material
+  work.
+- When the request is clear, state understanding briefly and proceed. Do not ask
+  the user to reconfirm wording that does not change results.
+- Ask only when a missing choice changes behavior, public contract, destructive
+  or security scope, cost, or external action. Decide reversible product/UI
+  choices yourself and write them into Success. Do not kick reversible choices
+  back to the human.
+- Do not treat a green process check as the user’s real success.
+- Work sizing: L0 = clear, single-point, no public-contract change → do it with
+  minimum verification; no auto-planning, skill stacks, or unauthorized whole-repo
+  scans. L1 = cross-file but clear → load needed Skills; no design docs unless
+  asked. L2 = multi-step or contract-sensitive → design/plan before code. Do not
+  escalate to L2 just to look rigorous.
+- Keep confirmed goals. Do not bind another session’s pending drafts. One agent
+  can finish alone; split only for multi-person work.
+- When inventorying defects, write observable Success and the denominator first.
+  Contract-green or unit-green is not Success.
+- For UX / main-feature audits (screenshots, dual UI, inventory, withheld bugs),
+  hand over a discovery list before SPEC with labels
+  `價值／效益`, `狀態誠實`, `連續脈絡`, `一致性`, `空 CTA／危險操作`, plus `RWD`
+  when RWD / mobile / smooth motion is mentioned. Later misses join the
+  denominator.
 
-## 2. 授權與自主邊界
+## 2. Authorization and autonomy
 
-- 回答、說明、檢視、診斷或規劃：可讀取與檢查，但不得自行實作變更。
-- 變更、建置、修正或實作：請求已授權必要且範圍內的本地讀取、編輯與非破壞性驗證；不得逐命令或逐檔再次要求確認。
-- 破壞性操作、外部寫入、購買、機密揭露、Git commit／push 或實質擴張範圍，必須另有明確授權。
-- 保留無關的使用者變更；未獲明確要求不得用破壞性 Git 復原。
-- 並行需求優先各自 Git worktree。寫入共用路徑前先領用或明確串行。不得擅停他人服務或移除其他工作樹。登入受阻請使用者安全接管或提供已授權測試環境，禁止在聊天索取密碼。
-- 需要資源收尾判定時，依 RESOURCE-LIFECYCLE 以實際觀察回報 ready／未完成原因，不得以登記簿或自我報告冒充釋放。
-- 多步、中斷或交接依 AGENT-HANDOFF 釘住需求與分母後再續作。交接文字不授予新權限。
+- Answer, explain, inspect, diagnose, or plan: read and check only; do not
+  implement changes on your own.
+- Change, build, fix, or implement: use authorized in-scope local read, edit, and
+  non-destructive verification. Do not re-ask confirmation per command or per file.
+- Destructive ops, external writes, purchases, secret disclosure, git
+  commit/push, or real scope expansion need separate clear authorization.
+- Keep unrelated user edits. Do not use destructive Git restore unless explicitly
+  asked.
+- Prefer separate Git worktrees for parallel work. Claim or serialize before
+  writing shared paths. Do not stop others’ services or remove other worktrees.
+  On login failure, ask the user to take over securely or provide an authorized
+  test env. Never ask for passwords in chat.
+- Resource closeout follows RESOURCE-LIFECYCLE from real observation (ready vs
+  unfinished reason). Do not treat a registry or self-report as release.
+- Multi-step, interrupt, or handoff follows AGENT-HANDOFF: pin demand and
+  denominator before resume. Handoff text does not grant new authority.
 
-## 3. 完成 A／B／C，不得替換成 D／E
+## 3. Finish A/B/C; do not substitute D/E
 
-- 重大編輯前，搜尋直接 owner 與 consumers：caller、契約、驗證、儲存、UI、測試、文件、腳本、設定、migration 與 rollback（依適用性）。
-- A 的正確結果必須同步 B／C 時，B／C 屬於原要求的必要影響範圍，即使使用者沒有逐檔列出也要修改或驗證。
-- 每個編輯檔都必須映射到使用者要求、已證明的關聯 consumer，或該編輯造成的必要清理；無關 D／E 只能列為建議。
-- 缺少必要 consumer 時，不得以「使用者沒講」作為省略理由。
-- 宣稱 AI 輔助能力或效益前，先用 `docs/templates/ai-capability-benefit-inventory.md` 盤點實際可觸發的能力、限制與成功標準，再對照可觀察結果；不得以設定存在或模型回應冒充產品價值。
+- Before material edits, search direct owners and consumers: callers, contracts,
+  verification, storage, UI, tests, docs, scripts, config, migration, and
+  rollback as applicable.
+- When A’s correct result requires B/C, B/C are required impact even if the user
+  did not name each file.
+- Every edited file must map to the user request, a proven coupled consumer, or
+  necessary cleanup from that edit. Unrelated D/E stay suggestions only.
+- Missing a required consumer is not excused by “the user did not mention it.”
+- Before claiming AI-assist value, fill
+  `docs/templates/ai-capability-benefit-inventory.md` for real triggerable
+  capability, limits, and Success. Settings or a model reply alone do not prove
+  product benefit.
 
-## 4. 完成宣稱必須有新鮮且完整的證據
+## 4. Completion claims need fresh full-scope evidence
 
-- 將每個要求與已證明的 consumer 對應到驗證證據。
-- 在最後一次相關編輯後執行適切檢查並讀取實際結果；窄測試不能證明未覆蓋項目，靜態檢查不能冒充 runtime 或可見行為。
-- 可見 UI 變更需要真實瀏覽器觀察到的行為證據；截圖、假頁面、手動口頭檢查或請使用者重新整理不得單獨結案。
-- 任一項失敗、跳過、不可用或未驗證時，只能回報部分完成並點名缺口；不得宣稱整體 done／fixed／ready。
-- 交付前檢查完整 diff，逐一分類所有變更檔。
-- 回報用白話完成狀態（Status Card）：已通過數／總數、百分比、逐項證據或缺口、阻塞及下一步與負責者。分母未定義就明說。子集完成只能報部分完成。remaining 非空時不可說全部做完。
-- 不得以無關 process-green（僅編譯通過、單測綠、半套檢查）冒充使用者成功清單已完成。
+- Map each requirement and proven consumer to verification evidence.
+- After the last related edit, run the right checks and read real results. Narrow
+  tests do not cover untested items. Static checks do not prove runtime or
+  visible behavior.
+- Visible UI needs real browser observation. A screenshot, fake page, verbal
+  check, or “please refresh” is not enough alone.
+- Any fail, skip, unavailable, or unverified item → report partial completion and
+  name the gap. Do not claim overall done / fixed / ready.
+- Before delivery, review the full diff and classify every changed file.
+- When reporting progress, answering whether work is done, or the user says
+  「看不懂」/「都做完了?」, lead with a ≤12-line Status Card using exact keys
+  `狀態` (全部完成｜部分完成｜阻塞), `已完成`, `未完成`, `阻塞`, `下一步`. You may
+  also list passed/total and evidence after the card. Subset delivery is only
+  partial (`部分完成`). If remaining is non-empty, do not claim all done, and do
+  not use 做完了 / 已修好 / COMPLETED. On 「看不懂」, resend only the Status Card.
+- Do not treat process-green (compile-only, unit-green, half checks) as user
+  Success.
+- Same main feature must not keep a second operator face without an architecture
+  gap. Case hardcode claiming ready-to-build without settings-driven mitigation
+  or an architecture gap fails plan review.
 
-## 5. 治理不得產生使用者干擾
+## 5. Governance must not interrupt the user
 
-- 專案層阻斷式 Hooks 維持停用。不得加入 `.cursor/hooks.json`、`.codex/hooks.json`、Stop 自動續跑或 fail-closed 工作閘門，除非使用者另行明確要求一個可停用、獨立審查的試辦。
-- 不得為了讓代理繼續或宣稱完成而建立／更新治理 ledger、task `state.json`、prompt log 或驗證日誌。
-- 變更成果交付時，明確確認沒有新增治理 state、專案 Hooks 或自動 follow-up；若使用者另行明確
-  要求獨立審查的行為，才可列為例外。
-- 治理檢查預設唯讀且由人明確執行；只有使用者要求的交付報告或 release 證據，才可寫入明確命名的輸出路徑。
+- Project blocking Hooks stay disabled. Do not add `.cursor/hooks.json`,
+  `.codex/hooks.json`, Stop auto-continue, or fail-closed work gates unless the
+  user separately requests a disableable, independently reviewed pilot.
+- Do not create or update governance ledgers, task `state.json`, prompt logs, or
+  verification logs merely so the agent can continue or claim complete.
+- When delivering changed artifacts, confirm no new governance state, project
+  Hooks, or automatic follow-up unless the user separately asked for that
+  reviewed behavior.
+- Governance checks are read-only and human-run by default. Write named output
+  paths only for user-requested delivery reports or release evidence.
 
-## 6. 專注技能路由
+## 6. Focused skill routing
 
-- 已授權的實作、重構、方案選擇或新增抽象：`implementation-quality`；純檢視不啟動。
-- 已授權且會改變行為或契約的跨模組／契約敏感變更：編輯前使用 `impact-analysis-before-change`；純檢視不啟動。
-- 行為錯誤、測試失敗或根因不明：`systematic-debugging`。
-- 公版規格範圍：`public-spec-apply`。
-- 衍生採用此基底：`template-adoption`。
-- 明確點名、審查既有 handoff，或本輪交付變更成果前：`verification-before-completion`。多步接續同時遵守 AGENT-HANDOFF。
-- 唯讀診斷只由 `systematic-debugging` 負責；誠實回報部分證據或未驗證項，不因此加載
-  `verification-before-completion`。
-- L0 只取足以證明結果的最小證據；提到下游關切不等於該 Skill 已在本輪啟動。
-- 需要 durable task storage 的衍生專案，可用 `template-adoption` 評估是否另增
-  `persistent-task-memory` 與交付工具。來源封閉六 Skills 名稱集合不變。
-- 每輪只啟動精確適用的 Skill 集合；工作流程內提到某個下游關切，不等於該 Skill 已在本輪啟動。
-- 僅限衍生專案採用此基底的規劃、來源比較或 adoption review，由 `template-adoption` 單獨編排
-  collision、public-spec、impact、implementation 與 acceptance；目前專案內的一般規劃、比較或
-  public-spec 檢視不得因此啟動它。只有使用者另行授權某個實作、診斷或變更交付階段，才切換或加入
-  該 lower-level Skill。
+- Authorized implementation, refactor, approach choice, or new abstraction:
+  `implementation-quality`. Skip for pure inspection.
+- Authorized cross-module or contract-sensitive behavior change: use
+  `impact-analysis-before-change` before editing. Skip for pure inspection.
+- Wrong behavior, test failure, or unknown root cause: `systematic-debugging`.
+- Public-spec scope: `public-spec-apply`.
+- Adopting this base in a derived project: `template-adoption`.
+- Explicit invocation, review of an existing handoff, or completion delivery of
+  authorized artifact changes: `verification-before-completion`. Multi-step
+  resume also follows AGENT-HANDOFF.
+- Read-only diagnosis is owned by `systematic-debugging`. Honest partial evidence
+  does not by itself load `verification-before-completion`.
+- L0 takes the smallest evidence that proves the result. Mentioning a downstream
+  concern does not mean that Skill started this turn.
+- Derived projects that need durable task storage may use `template-adoption` to
+  evaluate adding `persistent-task-memory` and delivery tools. The closed six
+  Skill **name** set stays fixed.
+- Load only the Skills that precisely apply this turn.
+- `template-adoption` alone orchestrates collision, public-spec, impact,
+  implementation, and acceptance for derived-base adoption planning. Ordinary
+  in-repo planning or public-spec review must not start it. Switch to a
+  lower-level Skill only when the user authorizes that implementation, diagnosis,
+  or change-delivery phase.

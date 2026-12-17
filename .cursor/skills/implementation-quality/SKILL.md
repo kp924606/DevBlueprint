@@ -18,14 +18,25 @@ purpose_review_or_retirement_signal=review after over-engineering, duplicated ow
 purpose_disposition=retain
 ```
 
+## Discovery and reversible choices
+
+Skill procedure is English. Required discovery labels stay Chinese when the
+operator works in Traditional Chinese.
+
+For UX or main-feature audits (雙標、盤點、刻意不說、多圖), hand over a
+discovery list before SPEC: 價值／效益、狀態誠實、連續脈絡、一致性、空
+CTA／危險操作, plus RWD when mentioned. Decide reversible UI choices yourself.
+Do not mark a plan ready when dual chrome or case hardcode remains without an
+architecture gap or settings-driven mitigation.
+
 ## Workflow
 
 1. Define one observable success outcome; do not ask for confirmation when the
    request already determines it. Size the work as L0, L1, or L2 per the agent
    contract before loading extra Skills or writing design docs.
-2. When the outcome claims AI assistance value, inventory the real triggerable
-   capabilities, limits, and success criteria first; settings or a model reply
-   alone do not prove product benefit.
+2. When the outcome claims AI assistance value, copy and fill
+   `docs/templates/ai-capability-benefit-inventory.md` first. Settings or a
+   model reply alone do not prove product benefit.
 3. Inspect nearby owners, callers, tests, config, naming, errors, and lifecycle
    conventions before choosing a design.
 4. Select the first safe option that fully satisfies the outcome: no new code →

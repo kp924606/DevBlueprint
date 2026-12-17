@@ -80,9 +80,13 @@ verification log merely to make a gate pass. Do not auto-submit a follow-up.
 Requirement | Check/observation | Result | Residual risk
 ```
 
-Report a Status Card in the user's language: passed count / total, percent,
-per-item evidence or gaps, blockers, and next owner. If the denominator is
-undefined, say so. If remaining is non-empty, report partial completion only.
+Skill procedure is English. User-facing replies follow the operator language.
+Lead with a Status Card (≤12 lines) with fixed fields
+`狀態` / `已完成` / `未完成` / `阻塞` / `下一步` (values 全部完成｜部分完成｜阻塞
+for 狀態). You may also list passed/total and percent after the card. If the
+denominator is undefined, say so. If remaining is non-empty, status must be
+部分完成 or 阻塞; never 全部完成, 做完了, 已修好, or COMPLETED. On 「看不懂」,
+resend only the Status Card.
 
 Visible UI needs observed browser behavior for each claimed role or viewport.
 A screenshot, mock page, or "please refresh" note is not enough by itself.
