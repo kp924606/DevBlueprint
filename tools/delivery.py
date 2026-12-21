@@ -161,6 +161,10 @@ def assess(
 
 def recheck(task: Task, changed: tuple[str, ...] | None) -> tuple[str, ...]:
     """Plan checks to run. This does not turn prior receipts into fresh observations."""
+    return _affected(task, changed, ())
+
+
+def _affected(task: Task, changed: tuple[str, ...] | None, reusable: tuple[str, ...]) -> tuple[str, ...]:
     if changed is not None and not _strings(changed):
         raise ValueError("Supply changed input keys or None for unknown impact")
     known = {name for check in task.checks for name in check.inputs}
@@ -168,8 +172,27 @@ def recheck(task: Task, changed: tuple[str, ...] | None) -> tuple[str, ...]:
     full = changed is None or not changes.issubset(known)
     return tuple(
         check.key for check in task.checks
-        if full or check.source != "static" or not check.inputs or changes.intersection(check.inputs)
+        if full or not check.inputs or changes.intersection(check.inputs)
+        or (check.source != "static" and check.key not in reusable)
     )
+
+
+def pending_checks(
+    task: Task, candidate: str, *, changed: tuple[str, ...] | None,
+    since: datetime, now: datetime, observe: Callable[[], Iterable[Observation]],
+    reusable: tuple[str, ...] = (),
+) -> tuple[str, ...]:
+    """Plan only missing, invalid, affected or current-state checks for this candidate.
+
+    The receiver may explicitly retain measurements of a fixed run. Live state
+    still needs observation. This plan never alters an observation or a verdict.
+    """
+    if not _strings(reusable) or not set(reusable).issubset(check.key for check in task.checks):
+        raise ValueError("Only known checks may be designated reusable")
+    pending = set(_affected(task, changed, reusable))
+    report = assess(task, candidate, since=since, now=now, observe=observe)
+    pending.update(row["key"] for row in report["remaining"])
+    return tuple(check.key for check in task.checks if check.key in pending)
 
 
 def recover(

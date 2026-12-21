@@ -50,6 +50,42 @@ def test_dispatch_uses_configured_capable_provider():
         product.dispatch_issues(None, set(), {}, ())
 
 
+def _login():
+    return product.LoginSurface(
+        candidate="r7", target="test/east", role="editor", route="/sign-in",
+        frontend="web-3", backend="api-2", viewport="390x844",
+        assets={"app.css": "css-v3", "app.js": "js-v3"},
+        styles={"form.display": "grid"}, layout={"icon.width": "16px"},
+    )
+
+
+def test_login_requires_independent_identity_and_rendering_before_credentials():
+    expected = _login()
+    assert not product.login_issues(expected, _login())
+    assert product.login_issues(expected, None) == ("unobserved",)
+    with pytest.raises(ValueError):
+        product.login_issues(expected, expected)
+    for key in ("candidate", "target", "role", "route", "frontend", "backend", "viewport"):
+        changed = replace(_login(), **{key: "other"})
+        assert product.login_issues(expected, changed) == (key,)
+    for key in ("assets", "styles", "layout"):
+        missing = replace(_login(), **{key: {}})
+        assert product.login_issues(expected, missing) == (key,)
+        with pytest.raises(ValueError):
+            product.login_issues(missing, _login())
+    with pytest.raises(ValueError):
+        product.login_issues(replace(expected, styles={"color": " "}), _login())
+
+
+def test_login_rejects_partial_assets_and_loaded_but_unapplied_styles():
+    assets = {"app.js": "js-v3"}
+    observed = replace(_login(), assets=assets)
+    assets["app.css"] = "css-v3"
+    assert product.login_issues(_login(), observed) == ("assets",)
+    unstyled = replace(_login(), styles={"form.display": "block"}, layout={"icon.width": "160px"})
+    assert product.login_issues(_login(), unstyled) == ("styles", "layout")
+
+
 def _run(*steps):
     return product.Journey("r7", "tenant-a", "reviewer", "390x844", "physical", steps)
 

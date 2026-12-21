@@ -7,6 +7,7 @@ from hashlib import file_digest
 import os
 from pathlib import Path
 import subprocess
+from types import MappingProxyType
 from typing import Literal
 
 
@@ -85,6 +86,95 @@ def admission(
     if deficits:
         return Admission("wait", deficits)
     return Admission("reuse" if request.key in seen else "reserve")
+
+
+@dataclass(frozen=True)
+class Bundle:
+    """One indivisible choice, using canonical physical resource and quota names."""
+
+    reservation: Reservation
+    reads: frozenset[str] = frozenset()
+    writes: frozenset[str] = frozenset()
+
+    def __post_init__(self):
+        hold = self.reservation
+        if (not isinstance(hold.key, str) or not hold.key.strip()
+                or hold.expires_at.utcoffset() is None):
+            raise ValueError("A bundle needs a reservation key and absolute deadline")
+        _validate_units(hold.units)
+        for keys in (self.reads, self.writes):
+            if not isinstance(keys, frozenset) or any(
+                not isinstance(k, str) or not k or k.strip() != k for k in keys
+            ):
+                raise ValueError("Use frozen sets of canonical resource identities")
+        if not (self.reads or self.writes) or self.reads & self.writes:
+            raise ValueError("Declare every resource once, using write for read-modify-write")
+        # Freeze the snapshot and compare repeated local hours by instant.
+        object.__setattr__(self, "reservation", Reservation(
+            hold.key, MappingProxyType(dict(hold.units)), hold.expires_at.astimezone(UTC)
+        ))
+
+    def conflicts(self, other: "Bundle") -> bool:
+        return bool(self.writes & (other.reads | other.writes) or other.writes & self.reads)
+
+
+def choose_candidate(
+    free: Mapping[str, int], candidates: Iterable[Bundle], *, now: datetime,
+    pending: Iterable[Bundle] = (), active: Iterable[Bundle] = (),
+    earlier: Iterable[Bundle] = (), headroom: Mapping[str, int] | None = None,
+    cancelled: bool = False,
+) -> tuple[Admission, Bundle | None]:
+    """Choose under one host transaction. Only reserve grants a new bundle."""
+    if now.utcoffset() is None or type(cancelled) is not bool:
+        raise ValueError("Supply a time with offset and a boolean cancellation flag")
+    if cancelled:
+        return Admission("cancel"), None
+    now = now.astimezone(UTC)
+    choices = tuple(candidates)
+    if not choices:
+        return Admission("wait"), None
+    key = choices[0].reservation.key
+    deadline = choices[0].reservation.expires_at
+    if any((c.reservation.key, c.reservation.expires_at) != (key, deadline) for c in choices):
+        raise ValueError("Alternatives must belong to the same attempt and deadline")
+    pending, active = tuple(pending), tuple(active)
+    claimed = {b.reservation.key: b for b in (*pending, *active)}
+    if len(claimed) != len(pending) + len(active):
+        raise ValueError("Expected one held bundle per key")
+    prior = claimed.get(key)
+    if prior is not None:
+        if prior not in choices:
+            raise ValueError("Reconcile the original bundle before changing it")
+        if prior in active:
+            return Admission("reuse"), prior
+        choices = (prior,)
+    if deadline <= now:
+        return Admission("expired"), None
+
+    # Only unstarted holds may time out. Live claims survive missed heartbeats.
+    blockers = [*active, *(b for b in pending if b != prior and b.reservation.expires_at > now)]
+    if prior is None:
+        blockers.extend(b for b in earlier if b.reservation.expires_at > now)
+    _validate_units(free)
+    if headroom is not None:
+        _validate_units(headroom)
+    waiting = Admission("wait")
+    for choice in choices:
+        if any(choice.conflicts(other) for other in blockers):
+            continue
+        # Project onto this choice's physical quotas. An exhausted, unrelated
+        # machine must not stall another one. Aliases share the same dimensions.
+        units = choice.reservation.units
+        if not units.keys() <= free.keys():
+            continue
+        holds = (Reservation(r.key, {k: v for k, v in r.units.items() if k in units}, r.expires_at)
+                 for r in (b.reservation for b in pending))
+        result = admission(free, choice.reservation, now=now, pending=holds,
+                           headroom={k: v for k, v in (headroom or {}).items() if k in units})
+        if result.action != "wait":
+            return result, choice
+        waiting = result
+    return waiting, None
 
 
 @dataclass(frozen=True)

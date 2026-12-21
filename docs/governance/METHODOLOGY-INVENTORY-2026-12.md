@@ -27,12 +27,12 @@ test run establish different facts.
 
 ## Which method to use
 
-- [Pin work and decide what remains](AGENT-HANDOFF.md) for R01–R11 and R13–R21.
-- [Check ownership and cleanup](RESOURCE-LIFECYCLE.md) for R12, R16 and R22–R27.
-- [Share capacity and review Git candidates](WORKSPACE.md) for R25–R29.
-- [Compare product behavior and benefit](PRODUCT-ACCEPTANCE.md) for R07, R20–R21 and R30–R37.
+- [Pin work and decide what remains](AGENT-HANDOFF.md) for R01–R11, R13–R21 and R75.
+- [Check ownership and cleanup](RESOURCE-LIFECYCLE.md) for R12, R16, R22–R27 and R74.
+- [Share capacity and review Git candidates](WORKSPACE.md) for R25–R29 and R72–R73.
+- [Compare product behavior and benefit](PRODUCT-ACCEPTANCE.md) for R07, R20–R21, R30–R37 and R76.
 - [Check host behavior](HOST-SMOKE.md) for R18 and R38.
-- [Check the release](../../release/README.md) and [plan an upgrade](UPGRADE.md) for R39–R41.
+- [Check the release](../../release/README.md) and [plan an upgrade](UPGRADE.md) for R39–R41 and R77.
 
 ## Regression index
 
@@ -117,6 +117,13 @@ many tests cover them.
 | R69 | The caller selects Skills for the model and credits the model for routing | Test selection on independent, opaque requests in a separate metadata-only workspace, including empty and resumed tasks. | `test_skill_routing::test_batch_routing_restores_order_without_inventing_skills` | Compare a resumed change, a local edit and a read-only assessment against a withheld key. Inspect every mismatch. |
 | R70 | An approval worker sees the evidence even after the wrong selection | Require exact agreement with the pinned operation and recheck sources before starting the next process. | `test_skill_routing::test_selection_controls_actual_review_launch` | Withhold a source, then supply a mismatched operation. Count selector launches and answer launches separately. |
 | R71 | A resumed change drops mandatory procedures or consumers | Carry forward the approved operation and task pin, recheck live authority and supply verified instructions before starting work. | `test_change_dispatch::test_resume_supplies_all_methods_without_changing_checks` | Start and resume an authorized multi-component task. Compare the actual methods and check keys. Deny a smaller scope without launching. |
+
+| R72 | Independent readers wait for an entire environment or starve a writer | Compare physical read and write sets, including earlier conflicts, in one transaction. | `test_workspace::test_shared_reads_respect_waiting_writers_and_disjoint_access` | Start several readers and a writer. Verify independent writes proceed and later readers yield to the writer. |
+| R73 | A busy endpoint triggers a takeover or a second allocation | Choose a compatible alternative within shared headroom and pin retries to the original hold. | `test_workspace::test_alternatives_account_for_shared_quota_and_pin_retries` | Occupy a candidate, observe the alternative and check that the first listener stays alive. |
+| R74 | An interrupted run loses its release reply or leaves an empty hold | Release the reservation last and verify a final receipt for the same generation on replay. | `test_resource_closeout::test_reservation_is_last_and_lost_reply_needs_the_original_receipt` | Disconnect after release. Reconcile from a new process and count durable releases and remaining capacity. |
+| R75 | A handoff repeats accepted work or carries over stale results | Reuse only independent results for unchanged inputs in the same approved context. | `test_delivery::test_pending_checks_keep_only_independent_unchanged_results` | Change one input after a partial delivery. Check every affected consumer and preserve other valid receipts. |
+| R76 | A wrong or unstyled page triggers credential retries | Compare actual frontend, backend, assets, role and rendered layout before obtaining credentials. | `test_product_acceptance::test_login_rejects_partial_assets_and_loaded_but_unapplied_styles` | Block an application stylesheet in an isolated browser. Count credential reads and login requests. Both must be zero. |
+| R77 | A package grows silently or loads a different build | Check every layer against approved content, a comparable size baseline and the observed loaded build. | `test_artifact_delivery::test_package_measurements_pin_every_layer_and_byte_limit` | Check an offline install and repeat upgrade. Inspect hidden layers and the running build. |
 
 ## Add a new lesson
 

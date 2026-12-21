@@ -57,6 +57,50 @@ def dispatch_issues(
     return () if calls == (configured,) else ("dispatch_mismatch",)
 
 
+@dataclass(frozen=True, kw_only=True, repr=False)
+class LoginSurface:
+    """Nonsecret identifiers and browser measurements for a single login target."""
+
+    candidate: str
+    target: str
+    role: str
+    route: str
+    frontend: str
+    backend: str
+    viewport: str
+    assets: Mapping[str, str]
+    styles: Mapping[str, str]
+    layout: Mapping[str, str]
+
+    def __post_init__(self):
+        for key in ("assets", "styles", "layout"):
+            group = getattr(self, key)
+            if not isinstance(group, Mapping) or not all(map(_name, group)):
+                raise ValueError("Supply named measurements for each group")
+            object.__setattr__(self, key, MappingProxyType(dict(group)))
+
+
+def login_issues(expected: LoginSurface, observed: LoginSurface | None) -> tuple[str, ...]:
+    """Compare an independent browser probe before credentials. Return field names only."""
+    identity = ("candidate", "target", "role", "route", "frontend", "backend", "viewport")
+    groups = ("assets", "styles", "layout")
+    if not all(_name(getattr(expected, key)) for key in identity) or any(
+        not group or not all(map(_name, group.values()))
+        for group in (getattr(expected, key) for key in groups)
+    ):
+        raise ValueError("Pin the application, role, loaded assets, applied styles and layout")
+    if observed is None:
+        return ("unobserved",)
+    if observed is expected:
+        raise ValueError("Supply an independent observation")
+    issues = [key for key in identity if getattr(expected, key) != getattr(observed, key)]
+    for key in groups:
+        actual = getattr(observed, key)
+        if any(actual.get(name) != value for name, value in getattr(expected, key).items()):
+            issues.append(key)
+    return tuple(issues)
+
+
 @dataclass(frozen=True)
 class Step:
     """State after one action and all external effects since the previous step."""

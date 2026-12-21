@@ -86,6 +86,64 @@ def test_invalid_capacity_cannot_grant_a_reservation(free, units):
         workspace.admission(free, request, now=NOW)
 
 
+def _bundle(key, reads=(), writes=(), units=None):
+    hold = workspace.Reservation(key, units or {"ram": 1}, NOW + timedelta(minutes=1))
+    return workspace.Bundle(hold, frozenset(reads), frozenset(writes))
+
+
+@pytest.mark.parametrize("count", [1, 3, 20])
+def test_shared_reads_respect_waiting_writers_and_disjoint_access(count):
+    readers = [_bundle(str(i), reads=["page"]) for i in range(count)]
+    read = _bundle("next", reads=["page"])
+    write = _bundle("save", writes=["page", "index"])
+    other = _bundle("next", writes=["elsewhere"])
+
+    def choose(*options, **kwargs):
+        return workspace.choose_candidate({"ram": 50}, options, now=NOW, active=readers, **kwargs)
+
+    assert choose(read)[1] == read
+    assert choose(write) == (workspace.Admission("wait"), None)
+    assert choose(read, earlier=[write])[1] is None
+    assert choose(read, other, earlier=[write])[1] == other
+    assert choose(_bundle("late", reads=["index"]), earlier=[write])[1] is None
+    assert workspace.choose_candidate({"ram": 50}, [write], now=NOW)[1] == write
+
+
+def test_alternatives_account_for_shared_quota_and_pin_retries():
+    taken = _bundle("peer", writes=["port-a"])
+    busy = _bundle("job", writes=["port-a"])
+    alias = _bundle("job", writes=["port-b"])
+    other = _bundle("job", writes=["port-c"], units={"other/ram": 1})
+    options = [busy, alias, other]
+    free = {"ram": 2, "other/ram": 2}
+    result = workspace.choose_candidate(free, options, now=NOW, pending=[taken], headroom={"ram": 1})
+    assert result == (workspace.Admission("reserve"), other)
+    assert workspace.choose_candidate(free, options, now=NOW, pending=[other]) == (
+        workspace.Admission("reuse"), other
+    )
+    assert workspace.choose_candidate(free, options, now=NOW, active=[other])[1] == other
+    with pytest.raises(ValueError):
+        workspace.choose_candidate(free, [busy, alias], now=NOW, pending=[other])
+    with pytest.raises(ValueError):
+        workspace.choose_candidate(free, options, now=NOW, pending=[taken], active=[taken])
+
+
+def test_uncertain_live_claims_outlast_deadlines_and_missing_measurements_never_grant():
+    live = _bundle("peer", writes=["first"])
+    now = live.reservation.expires_at
+    first = workspace.Bundle(workspace.Reservation("new", {"ram": 1}, now + timedelta(minutes=1)),
+                             writes=frozenset(["first", "second"]))
+    assert workspace.choose_candidate({"ram": 2}, [first], active=[live], now=now)[1] is None
+    assert workspace.choose_candidate({"ram": 2}, [first], pending=[live], now=now)[1] == first
+    assert workspace.choose_candidate({}, [first], now=now)[1] is None
+    assert workspace.choose_candidate({}, [first], now=now, cancelled=True)[0].action == "cancel"
+    assert workspace.choose_candidate({}, [live], now=now)[0].action == "expired"
+    with pytest.raises(ValueError):
+        workspace.choose_candidate({"ram": 2}, [first, live], now=now)
+    with pytest.raises(ValueError):
+        _bundle("wrong", reads=["first"], writes=["first"])
+
+
 def test_real_git_candidate_rejects_drift_and_preserves_other_edits(tmp_path, monkeypatch):
     # A test run from a Git child process must never touch the parent's index.
     for name in list(os.environ):

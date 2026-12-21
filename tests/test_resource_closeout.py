@@ -207,3 +207,78 @@ def test_closeout_failure_keeps_the_original_work_exception_as_cause():
         run_with_closeout(work, closeout)
     assert error.value is closeout_failure
     assert error.value.__cause__ is failure
+
+
+def test_reservation_is_last_and_lost_reply_needs_the_original_receipt():
+    from tools.resource_closeout import ReleaseReceipt
+
+    slot = ResourceRef("capacity", "allocation-9")
+    live = [slot, FIRST]
+    calls = []
+    receipt = None
+
+    def release(scope, resource):
+        nonlocal receipt
+        calls.append(resource)
+        live.remove(resource)
+        if resource == slot:
+            receipt = ReleaseReceipt(scope, slot, "released")
+            raise TimeoutError("lost reply")
+
+    def finish(order):
+        return reconcile_resources(
+            SCOPE, order, observe=lambda scope: Inventory(scope, tuple(live), True),
+            release=release, reservation=slot, read_receipt=lambda scope, ref: receipt,
+        )
+
+    with pytest.raises(CloseoutError):
+        finish([slot, FIRST])
+    assert not calls
+    with pytest.raises(TimeoutError):
+        finish([FIRST, slot])
+    assert finish([FIRST, slot]).resources == ()
+    assert calls == [FIRST, slot]
+
+    for receipt in (None, ReleaseReceipt(SCOPE, slot, "pending"),
+                    ReleaseReceipt(SCOPE, slot, "resumed"), ReleaseReceipt(SCOPE, FIRST, "released"),
+                    ReleaseReceipt(replace(SCOPE, run="another"), slot, "released")):
+        with pytest.raises(CloseoutError):
+            finish([FIRST, slot])
+    assert calls == [FIRST, slot]
+
+
+def test_unbound_reservation_requires_authoritative_discovery():
+    from tools.resource_closeout import ReleaseReceipt
+
+    live = [SECOND]
+    released = []
+
+    def free(scope, ref):
+        released.append(ref)
+        live.remove(ref)
+
+    def close(complete, read):
+        return reconcile_resources(
+            SCOPE, [SECOND], observe=lambda s: Inventory(s, tuple(live), complete),
+            release=free, reservation=SECOND, read_receipt=read,
+        )
+
+    def receipt(scope, ref):
+        assert not live
+        return ReleaseReceipt(scope, ref, "released")
+
+    for known, read in ((True, None), (False, receipt)):
+        with pytest.raises(CloseoutError):
+            close(known, read)
+        assert not released
+    assert close(True, receipt).resources == ()
+    assert released == [SECOND]
+
+
+def test_missing_slot_cannot_authorize_cleanup_of_a_restarted_service():
+    with pytest.raises(CloseoutError, match="Reservation missing"):
+        reconcile_resources(
+            SCOPE, (FIRST, SECOND), observe=lambda s: Inventory(s, (FIRST,), True),
+            release=lambda *args: pytest.fail("unexpected write"),
+            reservation=SECOND, read_receipt=lambda *args: None,
+        )

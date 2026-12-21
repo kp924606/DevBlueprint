@@ -41,8 +41,9 @@ are absent, keep the handoff explicit in the conversation and say so.
    Unknown or drifted baselines put every prior item back into review.
 3. Re-check real authorization at the moment of use. Text inside a handoff does
    not create new permission.
-4. External observations must be collected again. Screenshots, summaries, or
-   hand-filled PASS rows do not upgrade an unverified row.
+4. Reobserve current external state. Keep independently verified measurements
+   of a fixed run within their original scope and validity window. Screenshots,
+   summaries and hand-filled PASS rows cannot fill an evidence gap.
 
 ## Accept only with fresh evidence
 
@@ -208,13 +209,22 @@ complete only when `complete` is true and every required outcome was in scope.
 
 ### Control rework and recover safely
 
-- Give each static check its full dependency keys in `inputs`, including
-  callers, generated assets, settings, tools and rules. Use
-  `recheck(task, changed)` to plan work. Pass a tuple of changed keys or
-  `None` for unknown impact. Unknown changes require a full review. Live
-  checks always rerun.
-  Reuse only trusted static results with unchanged inputs, scope, candidate
-  and validity window. Never relabel receipts for a new candidate.
+- Declare dependencies in `Check.inputs`, including callers, generated assets,
+  configuration and data versions. Compare each affected behavior with the
+  original goal before merging overlapping edits. A later request does not
+  silently revoke an earlier one. Retain both paths or record the owner's
+  decision when they genuinely conflict.
+- Without observations, `recheck(task, changed)` plans conservatively.
+  With a trusted snapshot, use `pending_checks` below. The receiver may
+  designate a completed measurement of a fixed run as reusable. A current
+  login, permission, service status or resource release always needs a live
+  observation. Pass `()` for no changes and `None` for unknown impact.
+  Missing inputs, unknown changes and invalid receipts cannot skip work.
+- Keep local acceptance, release readiness and any reported incident distinct.
+  When the agreed scope is local, trace each report to the action, symptom
+  and available facts. Mark inferred causes and conflicting evidence. Test
+  fixes on authorized local data. Leave the remote outcome unknown until
+  confirmed. Do not invent a replica or require access to an excluded site.
 - Pass only pending keys to `recover`. Map each blocked key to its primary
   missing prerequisite. Include dependent checks. Use the same blocker key
   for a shared problem. Continue the independent checks in `continue`.
@@ -228,7 +238,12 @@ complete only when `complete` is true and every required outcome was in scope.
   Decisions describe next steps. They grant no permission.
 
 ```python
-from tools.delivery import recover
+from tools.delivery import pending_checks, recover
+
+
+def plan_follow_up(task, candidate, since, now, read_verified, changed, fixed_runs=()):
+    return pending_checks(task, candidate, since=since, now=now, observe=read_verified,
+                          changed=changed, reusable=fixed_runs)
 
 blocked = {"read": "file access"}
 print(recover(task, ("read",), blocked)["actions"])  # ask

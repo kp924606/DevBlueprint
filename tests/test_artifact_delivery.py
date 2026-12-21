@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from tools.artifact_delivery import Contract, Measurements, deliver
+from tools.artifact_delivery import Contract, Measurements, PackageMember, deliver, package_issues
 from tools.change_dispatch import Approval
 from tools.decision_scope import Requirements, Score, Tally
 from tools.delivery import Check, Observation, Task
@@ -140,3 +140,45 @@ def test_matching_bytes_through_a_hardlink_are_not_an_independent_result(order):
     with pytest.raises(ValueError):
         deliver(**order)
     assert alias.read_bytes() == BODY
+
+
+MEMBER = PackageMember("client", "base", "app/main", 3, sha256(b"app").hexdigest())
+
+
+def inspect_package(observed, content=BODY, **changes):
+    options = dict(baseline_bytes=len(BODY) - 1, max_growth_bytes=1, approved_build="b1", loaded_build="b1")
+    return package_issues((MEMBER,), observed, content=content, **(options | changes))
+
+
+def test_package_measurements_pin_every_layer_and_byte_limit():
+    assert inspect_package((MEMBER,)) == ()
+    assert inspect_package((MEMBER,), BODY + b"x") == ("growth_exceeded",)
+    assert inspect_package((MEMBER,), loaded_build=None) == ("load_unverified",)
+    assert inspect_package(()) == ("missing_member",)
+    extra = replace(MEMBER, layer="hidden")
+    assert inspect_package((extra, MEMBER)) == ("unexpected_member",)
+    for misplaced in (extra, replace(MEMBER, role="server")):
+        assert inspect_package((misplaced,)) == ("missing_member", "unexpected_member")
+    for changed in (replace(MEMBER, size=4), replace(MEMBER, digest=DIGEST)):
+        assert inspect_package((changed,)) == ("changed_member",)
+    with pytest.raises(ValueError):
+        inspect_package((MEMBER,), max_growth_bytes=True)
+
+
+@pytest.mark.parametrize("path", ["../key", "D:/tmp", "/home/data", "app/main", "APP/main", ".git/config"])
+def test_unsafe_and_colliding_layer_entries_are_rejected(path):
+    with pytest.raises(ValueError):
+        inspect_package((MEMBER, replace(MEMBER, path=path)))
+
+
+def test_receiver_withholds_package_on_wrong_loaded_build(order):
+    def measure(task, candidate, content):
+        measurements = order["measure"](task, candidate, content)
+        source, runtime = measurements.observations
+        issues = inspect_package((MEMBER,), content, loaded_build="old")
+        return replace(measurements, observations=(source, replace(runtime, passed=not issues)))
+
+    outcome = deliver(**{**order, "measure": measure})
+    assert outcome["effect"] == "withheld"
+    assert outcome["acceptance"]["passed"] == 1
+    assert not order["contract"].target.exists()

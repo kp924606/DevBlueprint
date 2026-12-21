@@ -94,14 +94,15 @@ when called and do not install hooks or grant permissions.
 | --- | --- |
 | Deliver a file without giving the worker control of acceptance or writes | [Receiver-controlled delivery](docs/governance/AGENT-HANDOFF.md#deliver-a-reviewed-file) |
 | Resume work, handle blockers or assess an incomplete delivery | [Task handoff](docs/governance/AGENT-HANDOFF.md) |
-| Reserve capacity, check a candidate or clean up after a crash | [Shared work](docs/governance/WORKSPACE.md) and [resource lifecycle](docs/governance/RESOURCE-LIFECYCLE.md) |
-| Merge screens, retry a failed step or measure an AI feature | [Product acceptance](docs/governance/PRODUCT-ACCEPTANCE.md) |
+| Share read access, find a safe alternative or recover a reservation after a crash | [Shared work](docs/governance/WORKSPACE.md) and [resource lifecycle](docs/governance/RESOURCE-LIFECYCLE.md) |
+| Verify the real login surface, preserve existing workflows and measure interactions | [Product acceptance](docs/governance/PRODUCT-ACCEPTANCE.md) |
+| Check package contents, growth and the build actually loaded | [Package verification](docs/governance/UPGRADE.md#verify-a-product-package) |
 | Turn a recurring failure into a regression test | [Regression guide](docs/governance/METHODOLOGY-INVENTORY-2026-12.md) |
 
 Run the portable examples and tests with Python 3.11+, Git and pytest 8.
 
 ```sh
-python -B -m pytest -q tests/test_delivery.py tests/test_integrated_methods.py tests/test_product_acceptance.py tests/test_workspace.py tests/test_agent_resource_lifecycle.py tests/test_resource_closeout.py
+python -B -m pytest -q tests/test_delivery.py tests/test_integrated_methods.py tests/test_product_acceptance.py tests/test_artifact_delivery.py tests/test_workspace.py tests/test_agent_resource_lifecycle.py tests/test_resource_closeout.py
 ```
 
 ## Roles, Skills, and handoff

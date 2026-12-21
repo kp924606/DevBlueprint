@@ -45,6 +45,43 @@ coordination lock. Treat storage size as a maintenance signal. If a store
 cannot safely accept a reservation, stop allocation and report why. Test
 recovery from a backup without overwriting live work.
 
+## Choose a compatible bundle
+
+Use the same decision for a single agent or a team. Give each endpoint,
+partition or port a physical identity. A reader can share a stable snapshot.
+Treat a side effect, even on a nominal read path, as a write. Include all
+identities needed together in one `Bundle`. List compatible choices in
+preference order. Reserve the whole result or none of it.
+
+```python
+from datetime import datetime, timedelta, timezone
+from tools.workspace import Bundle, Reservation, choose_candidate
+
+now = datetime.now(timezone.utc)
+deadline = now + timedelta(minutes=2)
+current = Bundle(Reservation("view", {"node/ram": 1}, deadline),
+                 reads=frozenset({"site/a"}))
+hold = Reservation("edit", {"node/ram": 2}, deadline)
+options = [Bundle(hold, writes=frozenset({site})) for site in ("site/a", "site/b")]
+decision, chosen = choose_candidate({"node/ram": 5}, options, now=now, active=[current])
+assert decision.action == "reserve" and chosen == options[1]
+```
+
+Use a single transaction covering all choices. Count aliases of a shared
+quota under the same dimension. Supply every dimension the choice uses.
+Pass unconsumed holds as `pending` and observed running work as `active`
+with consumption already deducted from free capacity. Keep live or uncertain
+claims protected even past their deadline. Pass preceding, uncancelled
+requests as `earlier` so late readers cannot overtake a waiting writer.
+Remove cancelled tickets promptly. Retry with the original key and bundle.
+A missing measurement excludes that option. On `wait`, release the lock
+and remeasure. On `reuse`, inspect the existing run without starting another.
+
+Persist the chosen reservation before leaving the transaction. Verify the
+actual endpoint and bind exclusively before use. If another process won the
+port, leave it running. After confirming no launch and withdrawing only your
+own unused hold, try another choice. Reconcile an uncertain launch first.
+
 ## Review an isolated Git candidate
 
 1. Give concurrent writers separate checkouts or serialize shared edits.

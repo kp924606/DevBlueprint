@@ -68,3 +68,39 @@ product tests and record any unresolved exclusions. After accepting a full
 upgrade, preserve the new release lock as the product's next base lock.
 For partial adoption keep the old base and document the exceptions.
 Roll back the reviewed changes and base lock together if verification fails.
+
+## Verify a product package
+
+For a derived product that ships bundles, give the [receiver](AGENT-HANDOFF.md)
+an independent inventory from approved sources. Count every layer, including
+files hidden by later layers. A build directory may contain drafts, caches or
+shared data. Allow only reviewed inputs. Compare like platforms and formats
+against an accepted baseline and set the permitted growth in bytes in advance.
+
+Inside the receiver's `measure` callback, inspect the exact candidate bytes.
+Use a trusted reader with size limits. Reject unsupported member types and
+preserve duplicate names. For every regular file record a
+`PackageMember(role, layer, path, size, digest)` with relative path, file byte
+count and SHA-256. Supply a tuple for each inventory. For a single archive,
+use one layer. Read the immutable build ID from the isolated load itself.
+
+```python
+from tools.artifact_delivery import package_issues
+
+def inspect_bundle(data, plan, members, loaded_id):
+    return package_issues(
+        plan.approved_members, members, content=data,
+        baseline_bytes=plan.previous_size, max_growth_bytes=plan.growth_limit,
+        approved_build=plan.build_id, loaded_build=loaded_id,
+    )
+```
+
+Only an empty issue list supports the corresponding observation. Missing
+measurements or invalid entries leave it unverified. The helper compares
+records and the total packaged byte count. It never opens or runs a bundle.
+
+Verify a fresh offline install, upgrade existing records twice, restart and
+exercise the affected operations locally. Check backup restoration before
+switching versions. Preserve writes made during the switch and reconcile
+uncertain effects before retry. Keep reported symptoms, possible causes and
+local results distinct. An unavailable customer environment stays unknown.

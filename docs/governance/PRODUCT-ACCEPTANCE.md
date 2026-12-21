@@ -25,6 +25,45 @@ configuration, environment, tenant, role, target, data version, and device
 for each required journey. Keep the expected steps independent of the
 implementation. Include changes of role, data shape, and service availability.
 
+## Check the real application before sign-in
+
+Open the shipped entry point in a clean browser context with autofill off.
+Pin the target (origin and tenant), route, build, role grant, backend identity
+and viewport from trusted configuration. Observe the final destination and
+running services independently. Compare actual asset digests, computed styles
+and element geometry after rendering settles. A successful HTTP response
+can still leave the form unstyled.
+
+This example illustrates a rejection using invented data.
+
+```python
+from dataclasses import replace
+from tools.product_acceptance import LoginSurface, login_issues
+
+expected = LoginSurface(
+    candidate="r7", target="test/east", role="editor", route="/sign-in",
+    frontend="web-3", backend="api-2", viewport="390x844",
+    assets={"app.css": "css-v3", "app.js": "js-v3"},
+    styles={"form.display": "grid"}, layout={"icon.width": "16px"},
+)
+unstyled = replace(expected, styles={"form.display": "block"})
+assert login_issues(expected, unstyled) == ("styles",)
+```
+
+In actual use pass a fresh browser observation, or `None` if unavailable.
+Use safe labels and project-defined ranges for variable dimensions. Keep
+credentials, cookies, query strings and form contents out of evidence.
+The comparison cannot authenticate a probe or authorize a login.
+
+On any mismatch, stop before accessing credentials. Check the selected
+deployment, missing assets or layout first. Never patch styles, inject a
+session or substitute a mock page to pass. With a current grant, use the
+approved credential source for that role only. Recheck the target before
+submission and verify the resulting account and tenant. Isolate roles and
+discard stale sessions when switching targets. Distinguish rejected login,
+insufficient permissions, throttling and unavailable services. Stop on
+rejection without guessing or cycling accounts.
+
 ## Collect independent observations
 
 1. Use an authorized test account on the actual product. Record step order,
@@ -40,6 +79,10 @@ implementation. Include changes of role, data shape, and service availability.
    Verify the new target, draft, and result remain intact.
 5. Include denied access, revoked permission, offline service, and cancellation.
    Check that the interface explains the cause without leaking private data.
+6. For document workflows, use the actual upload and download controls.
+   Check the downloaded content against independent expected rows, page
+   references and the last page. Include inputs beyond earlier size limits.
+   A partial draft or error file cannot establish a successful export.
 
 Omitted effects are unverified, even if both traces omit them.
 Keep missing or incomplete observations unverified. An empty tuple of effects
@@ -74,7 +117,8 @@ when the expected value is unknown.
 For performance claims, choose the unit, sampling window, minimum sample count,
 and acceptable limits in advance. Capture every sample during the interaction.
 Separate cold and warm starts and measure first feedback separately from task
-completion. For frame intervals, scroll while real results arrive. Retest with
+completion. Check zoom, target size, contrast, overflow and focus on each
+supported layout. For frame intervals, scroll while real results arrive. Retest with
 reduced motion. Report device and browser details. An emulated viewport cannot
 establish physical device performance.
 

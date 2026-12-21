@@ -102,4 +102,41 @@ def run_and_close(plan, adapter, work):
   revalidate authority and rerun reconciliation. Preserve neighbors and
   durable evidence. Report work and cleanup separately.
 
+## Keep the reservation until release is confirmed
+
+For a shared quota, persist the unique allocation identity, owner, endpoint
+and supervisor generation before the first side effect. Register child
+identities as they appear. Keep the release capability with the supervisor
+or the host's secure recovery service. Never put it in a worker transcript.
+
+Pass the approved reservation as the last resource and provide an independent
+reader. The existing observer must include both the allocation and its live
+dependents, even for a failed startup. The reader returns a
+`ReleaseReceipt(scope, reservation, "released")` only for a matching final
+event and a current check with no pending cleanup or resumed work. A missing
+or contradictory event stays unconfirmed. Preserve this check after archival.
+
+```python
+from tools.resource_closeout import reconcile_resources
+
+
+def close_allocation(scope, children, slot, host):
+    return reconcile_resources(
+        scope, (*children, slot), observe=host.inventory, release=host.release_if_owned,
+        reservation=slot, read_receipt=host.current_receipt,
+    )
+```
+
+If the reply is lost, retain the scope and reconcile again. A verified
+absence skips the write. A changed identity or unknown inventory stops it.
+A parked allocation may still have live dependents. Never use a free port,
+a missing PID, a timeout or a registry flag alone as release evidence.
+
+If the owner disappeared before binding, first verify that no supervisor,
+handoff, retained resource, startup or child is outstanding. With explicit
+authority, compare the exact original hold and generation again inside the
+host transaction. Cancel only the unchanged empty hold and record one
+durable receipt. If ownership or state is uncertain, preserve the hold
+and use another compatible resource when available.
+
 See [workspace operations](WORKSPACE.md) for capacity and Git isolation.

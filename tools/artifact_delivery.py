@@ -49,6 +49,61 @@ class Measurements:
     tests: Tally | None
 
 
+@dataclass(frozen=True)
+class PackageMember:
+    """One regular file measured in its original role and layer."""
+
+    role: str
+    layer: str
+    path: str
+    size: int
+    digest: str
+
+
+def _inventory(members: tuple[PackageMember, ...]) -> dict:
+    if type(members) is not tuple:
+        raise ValueError("Require an ordered inventory including duplicates")
+    result = {}
+    for member in members:
+        if (type(member) is not PackageMember
+                or any(type(label) is not str or not label.strip() for label in (member.role, member.layer))
+                or type(member.size) is not int or member.size < 0
+                or type(member.digest) is not str or not re.fullmatch("[a-f0-9]{64}", member.digest)):
+            raise ValueError("Invalid package member")
+        validate_install_path(member.path)
+        key = member.role, member.layer, member.path.casefold()
+        if key in result:
+            raise ValueError("Duplicate or colliding member in a package layer")
+        result[key] = member
+    return result
+
+
+def package_issues(
+    approved: tuple[PackageMember, ...], observed: tuple[PackageMember, ...], *,
+    content: bytes, baseline_bytes: int, max_growth_bytes: int,
+    approved_build: str, loaded_build: str | None,
+) -> tuple[str, ...]:
+    """Compare receiver measurements. The host inspects each layer and verifies the actual load."""
+    if (not approved or type(content) is not bytes or not content
+            or type(baseline_bytes) is not int or baseline_bytes <= 0
+            or type(max_growth_bytes) is not int or max_growth_bytes < 0
+            or type(approved_build) is not str or not approved_build.strip()):
+        raise ValueError("Require approved files, candidate bytes, size budget and build identity")
+    expected, actual = _inventory(approved), _inventory(observed)
+    issues = []
+    if expected.keys() - actual.keys():
+        issues.append("missing_member")
+    if actual.keys() - expected.keys():
+        issues.append("unexpected_member")
+    if any(expected[key] != actual[key] for key in expected.keys() & actual.keys()):
+        issues.append("changed_member")
+    if len(content) - baseline_bytes > max_growth_bytes:
+        issues.append("growth_exceeded")
+    if type(loaded_build) is not str or loaded_build != approved_build:
+        issues.append("load_unverified")
+    return tuple(issues)
+
+
 def _matches(path: Path, digest: str) -> bool:
     try:
         original = path.lstat()

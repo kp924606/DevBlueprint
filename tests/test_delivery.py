@@ -128,3 +128,30 @@ def test_pending_question_suppresses_retries_for_the_same_incident():
     plan = recover(TASK, ("form",), {"form": "quota"}, asked=("quota",),
                    retryable=("quota",), retry_limit=2)
     assert plan["actions"] == {"quota": "wait"}
+
+
+def test_pending_checks_keep_only_independent_unchanged_results():
+    from tools.delivery import pending_checks
+
+    form = replace(UI, inputs=("theme", "role"))
+    task = replace(TASK, checks=(SCHEMA, form))
+    build = replace(BUILD, pin=task.pin)
+    flow = replace(FLOW, pin=task.pin)
+
+    def plan(*rows, changed=(), reusable=("form",)):
+        return pending_checks(task, "abc", since=START, now=NOW, changed=changed,
+                              observe=lambda: rows, reusable=reusable)
+
+    assert plan(build, flow) == ()
+    assert plan(build, flow, reusable=()) == ("form",)
+    assert plan(build, flow, changed=("model",)) == ("schema",)
+    assert plan(build, flow, changed=("theme",)) == ("form",)
+    assert plan(flow) == ("schema",)
+    assert plan(build, replace(flow, passed=False)) == ("form",)
+    for bad in (replace(flow, receipt=build.receipt), replace(flow, at=START - timedelta(seconds=1)),
+                replace(flow, candidate="other"), replace(flow, role="admin"), replace(flow, pin="old")):
+        assert "form" in plan(build, bad)
+    for changed in (None, ("unknown",)):
+        assert plan(build, flow, changed=changed) == ("schema", "form")
+    with pytest.raises(ValueError):
+        plan(build, flow, reusable=("other",))

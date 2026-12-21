@@ -26,6 +26,15 @@ class Inventory:
     complete: bool
 
 
+@dataclass(frozen=True)
+class ReleaseReceipt:
+    """Latest verified disposition for one unique reservation generation."""
+
+    scope: ResourceScope
+    reservation: ResourceRef
+    state: str
+
+
 class CloseoutError(RuntimeError):
     """A complete, exact closeout could not be verified."""
 
@@ -72,6 +81,8 @@ def reconcile_resources(
     *,
     observe: Callable[[ResourceScope], Inventory],
     release: Callable[[ResourceScope, ResourceRef], None],
+    reservation: ResourceRef | None = None,
+    read_receipt: Callable[[ResourceScope, ResourceRef], ReleaseReceipt | None] | None = None,
 ) -> Inventory:
     """Release approved identities in order and return a freshly verified empty scope.
 
@@ -85,6 +96,10 @@ def reconcile_resources(
         raise CloseoutError("Scope requires an exact owner, run and endpoint")
     ordered = _checked_refs(approved)
     allowed = set(ordered)
+    if reservation is not None or read_receipt is not None:
+        if (not isinstance(reservation, ResourceRef) or not ordered or ordered[-1] != reservation
+                or not callable(read_receipt)):
+            raise CloseoutError("Approve the reservation last and provide an independent receipt reader")
 
     def inventory():
         snapshot = observe(scope)
@@ -98,6 +113,8 @@ def reconcile_resources(
         present = set(_checked_refs(snapshot.resources))
         if present - allowed:
             raise CloseoutError("Inventory contains an unapproved resource")
+        if reservation is not None and present and reservation not in present:
+            raise CloseoutError("Reservation missing while dependent resources remain")
         return snapshot, present
 
     snapshot, present = inventory()
@@ -108,4 +125,8 @@ def reconcile_resources(
         if after != present - {resource}:
             raise CloseoutError("Inventory changed unexpectedly after release")
         present = after
+    if reservation is not None:
+        receipt = read_receipt(scope, reservation)
+        if type(receipt) is not ReleaseReceipt or receipt != ReleaseReceipt(scope, reservation, "released"):
+            raise CloseoutError("Reservation release is unconfirmed")
     return snapshot
