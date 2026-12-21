@@ -1,6 +1,6 @@
 ---
 name: impact-analysis-before-change
-description: Use only before an authorized implementation or refactor that changes behavior or contracts across callers, UI, API, storage, config, tests, scripts, docs, migrations, or rollback. Exclude review-only, diagnosis-only, planning-only, and mechanical documentation work.
+description: Use when starting or resuming authorized changes across modules or to a shared contract. Reuse a current impact map and check for drift before further edits. Exclude isolated internal changes, pure review, diagnosis, planning and mechanical documentation work.
 ---
 
 # Impact Analysis Before Change
@@ -19,6 +19,10 @@ purpose_disposition=retain
 ```
 
 ## Method
+
+On resumption, compare the current owner, dependencies and revision with the
+accepted scope. Reuse what is still valid. Trace new consumers before editing
+and verify all affected paths after the change. Report only differences.
 
 1. A — state the observable requested outcome and what would prove it.
 2. B — locate the direct owner with focused search; do not guess a familiar

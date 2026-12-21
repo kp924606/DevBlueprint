@@ -29,7 +29,7 @@ def render(root: Path) -> dict[Path, str]:
     agents = (
         "# DevBlueprint agent contract\n\n"
         f"{GENERATED_NOTICE}\n\n"
-        "This file is loaded by Codex. The English contract below is normative for agents. "
+        "The English contract below applies to any host that loads this file. "
         "User-facing replies follow the operator language; Status Card keys stay the exact Chinese labels in §4.\n\n"
         f"{body}\n"
     )

@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "required": [
+    "discovery",
+    "selected_body",
+    "read_before_text",
+    "single_response",
+    "terminal_match",
+    "allowed_tools",
+    "workspace_unchanged"
+  ],
+  "additional_by_host": {}
+}

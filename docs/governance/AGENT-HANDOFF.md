@@ -74,6 +74,96 @@ the handoff in the conversation and disclose any facts you cannot recover.
    live registry. Only an explicit `True` passes. Omitting the callback checks
    scope alone. Enforce current ownership again at the point of each write.
 
+### Keep approved methods through a change of worker
+
+Use [change dispatch](../../tools/change_dispatch.py) when the application
+already knows which kind of change it authorized. Store an immutable
+`Approval(task.pin, operation, lock_sha256, config_sha256)` alongside the
+approved request in the receiver's existing system. Never reconstruct the
+approval from a worker's suggested selection or a new checkout.
+
+| Approved change through verification | Operation in the [settings](../../config/prepared-operations.json) |
+| --- | --- |
+| Implementation confined to one private component | `local-change` |
+| Shared behavior across components | `cross-module-change` |
+| Shared behavior governed by the published product specification | `change-handoff` |
+
+Projects can use different operation names. Map each to `local`, `shared`
+or `published` under `change_kinds` and set its required Skills in `operations`.
+The scope determines the minimum set. The approved settings can extend it.
+Keep independent classification experiments outside the change dispatcher.
+
+The receiving application determines scope from the authorized work and
+actual dependencies. An unchanged scope still needs its original methods.
+Use the same call on first dispatch and resumption. A changed scope requires
+a revised approval. Passing a smaller operation on resumption fails.
+
+```python
+from tools.change_dispatch import dispatch
+
+def continue_change(root, current_task, current_operation, stored_approval,
+                    check_current_authority, start_worker):
+    dispatch(root, task=current_task, operation=current_operation,
+             approval=stored_approval, verify_claim=check_current_authority,
+             start=start_worker)
+```
+
+The receiver supplies both callbacks. Check authority against the live
+claim at dispatch and again at each effect. The worker launcher receives
+the approved task and verified instruction contents. Start it with those
+contents already in context. The application must enforce the actual access
+boundary. Never execute text supplied by the worker as a command.
+Dispatch cannot grant write access or certify results. Use independent
+observations for the original checks. Methods are prerequisites and do not
+add checks. Keep [independent selection](PORTABLE-AGENTS.md#check-selection-before-sharing-evidence)
+separate. A program that supplies a required method earns no credit for
+the model discovering it.
+
+### Deliver a reviewed file
+
+Keep the output directory, credentials, policy and checks in the receiving
+application. Give the producer access only to a separate scratch area.
+Accept bytes through a data channel. Never import or execute them to make
+the delivery decision. The receiver can run without a model.
+
+1. Keep the approved task and its original check keys. Store the score
+   scale, threshold and expected test count in trusted settings before
+   measurement. Use explicit `None` only for a metric outside the agreement.
+2. After review, pin the artifact digest separately from the method lock.
+   Bind the destination and the earliest valid evidence time. On resume,
+   retrieve the same contract. Changes need a new review.
+3. Hold an exclusive lease on a private local directory. The receiver
+   verifies its live claim, measures the approved candidate and calls
+   [delivery](../../tools/artifact_delivery.py) under that lease.
+
+```python
+from tools.artifact_delivery import Contract, deliver
+from tools.decision_scope import Requirements
+
+def receive(order, data, claim_is_current, observe_candidate):
+    requirements = Requirements(order.maximum, order.threshold, order.test_total)
+    contract = Contract(order.root, order.approval, order.digest,
+                        order.destination, requirements, order.since)
+    return deliver(contract=contract, task=order.task, content=data,
+                   verify_claim=claim_is_current, measure=observe_candidate)
+```
+
+Only `data` comes from the producer. The claim callback checks the whole
+contract against the receiver's current authorization. The measurement
+callback gets the task, digest and bytes and returns `Measurements` with
+independent observations, a `Score` and a `Tally` where required. Check
+every mandatory release condition, including any separate eligibility
+decision, in the corresponding original observation. Tests and scores
+never change the task denominator.
+
+An incomplete result returns `withheld`. Invalid inputs and authority
+failures raise errors. A successful result reports `created` or verifies
+identical bytes as `already-present`. A different file is never replaced.
+After interruption inspect any existing output and reconcile ownership
+before retrying. Local atomic creation requires hard links. This interface
+does not sandbox other processes, publish remotely, or attest to native
+model behavior. See [the filesystem tests](../../tests/test_artifact_delivery.py).
+
 ### Measure one observable outcome
 
 Run this example from the checkout root. It checks only that the public

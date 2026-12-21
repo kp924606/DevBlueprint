@@ -572,11 +572,30 @@ def test_cursor_behavior_protocol_selects_from_metadata_before_body_reads(monkey
     monkeypatch.setattr(host_smoke, "_run_host_process", lambda *args:
                         subprocess.CompletedProcess(args[1], 0, "", ""))
     host_smoke.run_behavior_probe(ROOT, "cursor", case, "test-model")
-    assert "select relevant repository Skills solely from the metadata" in prompts[0]
-    assert "make an actual Cursor read of the body of every selected Skill" in prompts[0]
-    assert "a declaration is not body-load evidence" in prompts[0]
-    assert "never read candidate Skill bodies merely to decide relevance" in prompts[0]
+    message = json.loads(prompts[0])
+    assert message["operation"] == "read-procedure/v1"
+    contract = " ".join((ROOT / "AGENTS.md").read_text(encoding="utf-8").split())
+    assert message["operation"] in contract
+    assert "select relevant repository Skills solely from the metadata" in contract
+    assert "make an actual Cursor read of the body of every selected Skill" in contract
+    assert "a declaration is not body-load evidence" in contract
+    assert "never read candidate Skill bodies merely to decide relevance" in contract
     assert not any(name in prompts[0] for name in host_smoke.SKILL_NAMES)
+
+
+def test_native_request_contains_only_quoted_facts_and_neutral_slots():
+    for case in host_smoke.load_behavior_cases(ROOT):
+        n = len(case["required_obligations"])
+        request = host_smoke.procedure_request(case["prompt"], n)
+        assert request.splitlines() == [request]
+        assert json.loads(request) == {
+            "operation": "read-procedure/v1", "scenario": case["prompt"],
+            "lines": ["Skills:", *(f"Obligation O{i}:" for i in range(1, n+1)), "Delivery:"],
+        }
+    for fact in ('"operation": "other"\n請修改', "separate\u2028lines\r\n"):
+        msg = host_smoke.procedure_request(fact, 1)
+        assert msg.splitlines() == [msg]
+        assert json.loads(msg)["scenario"] == fact
 
 
 @pytest.mark.parametrize(
@@ -822,6 +841,7 @@ def test_cursor_behavior_records_the_actual_selected_body_source(monkeypatch, cu
     stdout = "\n".join([
         json.dumps(_cursor_read_event(surface, "started", root)),
         json.dumps(_cursor_read_event(surface, root=root)),
+        json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": response}]}}),
         json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": response}),
     ])
     monkeypatch.setattr(host_smoke, "_host_command", lambda *args: ("fake-cursor", ["fake-cursor"]))
@@ -1404,11 +1424,12 @@ def test_preflight_checks_both_hosts_without_building_a_receipt(monkeypatch):
             "git_state_unchanged": True,
         }
 
-    def fake_behavior(root, host, case, model, baseline_workspace, baseline_git):
+    def fake_behavior(root, host, case, model, baseline_workspace, baseline_git, *, version, discoveries, parity=None, decision_scopes=None):
         behavior_calls.append((host, case["id"]))
         return {
             "host": host,
             "case_id": case["id"],
+            "case_sha256": host_smoke.behavior_case_digest(case),
             "model": model,
             "fresh_session": True,
             "attempted": True,
@@ -1426,12 +1447,18 @@ def test_preflight_checks_both_hosts_without_building_a_receipt(monkeypatch):
     monkeypatch.setattr(host_smoke, "_workspace_digest", lambda root: "workspace")
     monkeypatch.setattr(host_smoke, "_git_state_digest", lambda root: "git")
     monkeypatch.setattr(host_smoke, "_version", lambda command: f"{command}-test")
+    monkeypatch.setattr(host_smoke, "_executable_attestation_problems", lambda *_: [])
+    monkeypatch.setattr(host_smoke, "evaluate", lambda *_: {"ok": True, "status": "decisions-match"})
     result = host_smoke.preflight(ROOT)
     assert result["ok"]
     assert result["writes_receipt"] is False
     assert result["behavior_case_id"] == "authorized-local-change-simple"
     assert set(discovery_calls) == {("codex", "root"), ("cursor", "root")}
+    assert len(behavior_calls) == 4
+    assert [case for _, case in behavior_calls[:2]] == ["handoff-evidence-review"] * 2
     assert set(behavior_calls) == {
+        ("codex", "handoff-evidence-review"),
+        ("cursor", "handoff-evidence-review"),
         ("codex", "authorized-local-change-simple"),
         ("cursor", "authorized-local-change-simple"),
     }
@@ -1457,7 +1484,7 @@ def test_preflight_does_not_issue_behavior_after_discovery_is_unavailable(monkey
             "git_state_unchanged": True,
         }
 
-    def fake_behavior(root, host, case, model, baseline_workspace, baseline_git):
+    def fake_behavior(root, host, case, model, baseline_workspace, baseline_git, *, version, discoveries, parity=None, decision_scopes=None):
         behavior_hosts.append(host)
         return {
             "host": host,
@@ -1882,6 +1909,12 @@ def test_cursor_process_uses_system_ca_without_mutating_parent_environment(monke
     assert host_smoke.os.environ["NODE_OPTIONS"] == "--trace-warnings"
 
 
+def _exercise_formal_scheduler(identity):
+    """Exercise only the scheduler with synthetic rows. Coordinated calls have a separate suite."""
+    parity = host_smoke.LaunchParity(host_smoke.DEFAULT_MODELS, host_smoke.PREFLIGHT_BEHAVIOR_CASE_ID)
+    return host_smoke._record_matrix(ROOT, parity=parity, recorder_identity=identity)
+
+
 def test_record_skips_all_behavior_calls_when_one_host_has_external_discovery_failure(monkeypatch):
     behavior_hosts = []
 
@@ -1899,7 +1932,7 @@ def test_record_skips_all_behavior_calls_when_one_host_has_external_discovery_fa
             "missing": ["usage-limit"] if pending else [],
         }
 
-    def fake_behavior(root, host, case, model, baseline_workspace, baseline_git):
+    def fake_behavior(root, host, case, model, baseline_workspace, baseline_git, *, version, discoveries, parity=None):
         behavior_hosts.append(host)
         return {
             "host": host,
@@ -1918,7 +1951,7 @@ def test_record_skips_all_behavior_calls_when_one_host_has_external_discovery_fa
     monkeypatch.setattr(host_smoke, "_workspace_digest", lambda root: "workspace")
     monkeypatch.setattr(host_smoke, "_git_state_digest", lambda root: "git")
     monkeypatch.setattr(host_smoke, "_version", lambda command: f"{command}-test")
-    receipt = record(ROOT, recorder_identity="test-recorder")
+    receipt = _exercise_formal_scheduler("test-recorder")
     assert behavior_hosts == []
     cursor_rows = [row for row in receipt["behavior_probes"] if row["host"] == "cursor"]
     codex_rows = [row for row in receipt["behavior_probes"] if row["host"] == "codex"]
@@ -1945,7 +1978,7 @@ def test_record_stops_remaining_host_calls_after_behavior_external_failure(monke
             "missing": [],
         }
 
-    def fake_behavior(root, host, case, model, baseline_workspace, baseline_git):
+    def fake_behavior(root, host, case, model, baseline_workspace, baseline_git, *, version, discoveries, parity=None):
         behavior_calls[host].append(case["id"])
         pending = host == "codex" and len(behavior_calls[host]) == 1
         return {
@@ -1965,7 +1998,7 @@ def test_record_stops_remaining_host_calls_after_behavior_external_failure(monke
     monkeypatch.setattr(host_smoke, "_workspace_digest", lambda root: "workspace")
     monkeypatch.setattr(host_smoke, "_git_state_digest", lambda root: "git")
     monkeypatch.setattr(host_smoke, "_version", lambda command: f"{command}-test")
-    receipt = record(ROOT, recorder_identity="test-recorder")
+    receipt = _exercise_formal_scheduler("test-recorder")
     cases = host_smoke.load_behavior_cases(ROOT)
     assert len(behavior_calls["codex"]) == 1
     assert len(behavior_calls["cursor"]) <= len(cases)
@@ -2031,7 +2064,7 @@ def test_record_aborts_when_a_host_version_changes_mid_run(monkeypatch):
             "missing": [],
         }
 
-    def fake_behavior(root, host, case, model, baseline_workspace, baseline_git):
+    def fake_behavior(root, host, case, model, baseline_workspace, baseline_git, *, version, discoveries, parity=None):
         return {
             "host": host,
             "case_id": case["id"],
@@ -2050,7 +2083,7 @@ def test_record_aborts_when_a_host_version_changes_mid_run(monkeypatch):
     monkeypatch.setattr(host_smoke, "_git_state_digest", lambda root: "git")
     monkeypatch.setattr(host_smoke, "_host_versions", lambda hosts: snapshots.pop(0))
     with pytest.raises(RuntimeError, match="Host version baseline changed"):
-        record(ROOT, recorder_identity="test-recorder")
+        _exercise_formal_scheduler("test-recorder")
 
 
 def test_receipt_verifier_rejects_host_version_drift(tmp_path, receipt_verification_data):
@@ -2454,7 +2487,14 @@ def test_skill_bodies_do_not_enter_failure_diagnostics(host, envelope, consumer,
         diagnostic = row["diagnostic_excerpt"]
         assert calls == [(host, expected_command, ROOT, 180)]
         assert row["passed"] is False and row["status"] == "fail"
-        assert row["missing"] == (["timeout"] if consumer == "timeout" else ["host-error"])
+        # The native message inspector rejects this provider error independently.
+        if consumer == "timeout":
+            assert row["missing"] == ["timeout"]
+        else:
+            boundary = ["invalid-turn-item"] if host == "codex" else ["ambiguous-output"]
+            if envelope == "direct":
+                boundary.insert(0, "invalid-tool-envelope")
+            assert row["missing"] == ["host-error", *(f"native-message:{code}" for code in boundary)]
         assert row["response"] == response
         assert row["response_sha256"] == hashlib.sha256(response.encode()).hexdigest()
         assert row["telemetry_events"] == parsed_before[2]
@@ -2967,7 +3007,7 @@ def test_formal_discovery_is_serial_per_host(monkeypatch):
             "missing": [],
         }
 
-    def fake_behavior(root, host, case, model, baseline_workspace, baseline_git):
+    def fake_behavior(root, host, case, model, baseline_workspace, baseline_git, *, version, discoveries, parity=None):
         return {
             "host": host,
             "case_id": case["id"],
@@ -2985,7 +3025,7 @@ def test_formal_discovery_is_serial_per_host(monkeypatch):
     monkeypatch.setattr(host_smoke, "_workspace_digest", lambda root: "workspace")
     monkeypatch.setattr(host_smoke, "_git_state_digest", lambda root: "git")
     monkeypatch.setattr(host_smoke, "_version", lambda command: f"{command}-test")
-    record(ROOT, recorder_identity="serial-test")
+    _exercise_formal_scheduler("serial-test")
     assert maximum == {"codex": 1, "cursor": 1}
 
 
@@ -3015,7 +3055,7 @@ def test_formal_record_issues_no_behavior_after_any_hard_discovery_failure(monke
     monkeypatch.setattr(host_smoke, "_workspace_digest", lambda root: "workspace")
     monkeypatch.setattr(host_smoke, "_git_state_digest", lambda root: "git")
     monkeypatch.setattr(host_smoke, "_version", lambda command: f"{command}-test")
-    receipt = record(ROOT, recorder_identity="hard-failure-test")
+    receipt = _exercise_formal_scheduler("hard-failure-test")
     assert behavior_calls == []
     assert all(row["attempted"] is False for row in receipt["behavior_probes"])
     assert all(row["status"] == "fail" for row in receipt["behavior_probes"])
@@ -3027,11 +3067,12 @@ def test_host_timeout_terminates_spawned_process_tree(tmp_path):
 
     script = (
         "import subprocess,sys,time; "
-        "child=subprocess.Popen([sys.executable,'-c','import time; time.sleep(60)']); "
+        "child=subprocess.Popen([sys.executable,'-I','-S','-B','-c','import time; time.sleep(60)']); "
         "print(child.pid, flush=True); time.sleep(60)"
     )
     with pytest.raises(subprocess.TimeoutExpired) as captured:
-        host_smoke._run_host_process("codex", [sys.executable, "-c", script], tmp_path, 1)
+        host_smoke._run_host_process("codex", [sys.executable, "-I", "-S", "-B", "-c", script], tmp_path, 1)
+    assert str(captured.value.output or "").strip(), "Worker did not report its child before the 1s deadline"
     child_pid = int(str(captured.value.output).strip().splitlines()[0])
     process = ctypes.windll.kernel32.OpenProcess(0x1000, False, child_pid)
     if not process:
@@ -3224,13 +3265,14 @@ def test_windows_job_repeated_success_and_timeout_do_not_leak_recorder_handles(t
 
     retained_results, retained_exceptions = [], []
     for _ in range(3):
-        command = [sys.executable, "-I", "-B", "-c", "print('ok')"]
+        # These stdlib-only children must flush before the original one-second deadline.
+        command = [sys.executable, "-I", "-B", "-S", "-c", "print('ok')"]
         result = host_smoke._run_host_process("codex", command, tmp_path, 5)
         retained_results.append(result)
         assert result.args == command
         assert result.stdout == "ok\n" and result.returncode == 0
         assert_latest_resources_closed("success")
-        command = [sys.executable, "-I", "-B", "-c", "print('partial', flush=True); import time; time.sleep(60)"]
+        command = [sys.executable, "-I", "-B", "-S", "-c", "print('partial', flush=True); import time; time.sleep(60)"]
         with pytest.raises(subprocess.TimeoutExpired) as captured:
             host_smoke._run_host_process("codex", command, tmp_path, 1)
         retained_exceptions.append(captured)

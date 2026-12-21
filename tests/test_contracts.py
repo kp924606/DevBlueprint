@@ -67,7 +67,7 @@ def test_every_method_has_a_real_regression_target_and_a_live_check():
             if line.startswith("| R") and line[3:5].isdigit()]
     ids = [row[0].strip() for row in rows]
     assert len(ids) == len(set(ids))
-    assert {f"R{i:02}" for i in range(1, 50)} <= set(ids)
+    assert {f"R{i:02}" for i in range(1, 72)} <= set(ids)
     tests = set()
     for file in (ROOT / "tests").glob("test_*.py"):
         tree = ast.parse(file.read_text(encoding="utf-8-sig"))

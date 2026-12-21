@@ -34,6 +34,18 @@ and which checks prove it works. Keep your team's existing stack and build tools
 Adopt the template once, then keep using the same foundation while you plan and
 ship work in Cursor and Codex.
 
+For automated handoffs, follow [the receiver protocol](docs/governance/PORTABLE-AGENTS.md#deliver-one-machine-result).
+The coordinator reports progress separately. The receiver checks the original
+tool and message sequence, then verifies the actual outcome before acting.
+When a host can speak before reading, use [prepared decisions](docs/governance/PORTABLE-AGENTS.md#prepare-instructions-before-launch).
+The coordinator checks every selected source before a worker process exists.
+To test [independent Skill selection](docs/governance/PORTABLE-AGENTS.md#check-selection-before-sharing-evidence),
+choose `independent-review` before dispatch. It withholds evidence until the selection passes.
+For completion reviews, [pin the agreed checks](docs/governance/PORTABLE-AGENTS.md#fix-the-denominator-before-asking-the-model)
+and let the receiver calculate totals, scores and thresholds from trusted inputs.
+When resuming an approved change, [preserve the required methods](docs/governance/AGENT-HANDOFF.md#keep-approved-methods-through-a-change-of-worker)
+even when the next worker omits a dependency.
+
 ## Quick start
 
 Use Git and Python 3.11 or later on Windows or a POSIX system. The bootstrap and
@@ -80,6 +92,7 @@ when called and do not install hooks or grant permissions.
 
 | When you need to | Use |
 | --- | --- |
+| Deliver a file without giving the worker control of acceptance or writes | [Receiver-controlled delivery](docs/governance/AGENT-HANDOFF.md#deliver-a-reviewed-file) |
 | Resume work, handle blockers or assess an incomplete delivery | [Task handoff](docs/governance/AGENT-HANDOFF.md) |
 | Reserve capacity, check a candidate or clean up after a crash | [Shared work](docs/governance/WORKSPACE.md) and [resource lifecycle](docs/governance/RESOURCE-LIFECYCLE.md) |
 | Merge screens, retry a failed step or measure an AI feature | [Product acceptance](docs/governance/PRODUCT-ACCEPTANCE.md) |

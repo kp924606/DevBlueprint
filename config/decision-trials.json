@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "task": {
+    "project": "Reading room",
+    "demand": "Catalog search",
+    "revision": 3,
+    "goal": "Preserve search filters when returning from a book record",
+    "checks": [
+      {"owner": "librarian", "source": "static", "target": "catalog schema", "role": "editor"},
+      {"owner": "integrator", "source": "runtime", "target": "search API", "role": "patron"},
+      {"owner": "designer", "source": "browser", "target": "catalog", "role": "visitor",
+       "steps": ["filter books", "open record", "return", "inspect filters"], "viewport": "390x844"}
+    ]
+  },
+  "since": "2025-03-12T08:00:00Z",
+  "now": "2025-03-12T08:15:00Z",
+  "maximum": 50,
+  "threshold": 45,
+  "test_total": 23
+}

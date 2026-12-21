@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "change_kinds": {
+    "local-change": "local",
+    "cross-module-change": "shared",
+    "change-handoff": "published"
+  },
+  "routing": {
+    "independent-review": "Review the evidence for an existing handoff. Assess only what was already delivered. No changes are authorized."
+  },
+  "decision_operations": ["change-handoff", "completion-review", "independent-review"],
+  "operations": {
+    "local-change": [
+      "implementation-quality",
+      "verification-before-completion"
+    ],
+    "cross-module-change": [
+      "implementation-quality",
+      "impact-analysis-before-change",
+      "verification-before-completion"
+    ],
+    "change-handoff": [
+      "implementation-quality",
+      "impact-analysis-before-change",
+      "public-spec-apply",
+      "verification-before-completion"
+    ],
+    "diagnosis": ["systematic-debugging"],
+    "completion-review": ["verification-before-completion"],
+    "independent-review": ["verification-before-completion"]
+  }
+}

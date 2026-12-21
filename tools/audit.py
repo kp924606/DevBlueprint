@@ -767,14 +767,104 @@ def _host_passes(receipt: dict[str, Any], host: str) -> bool:
     )
 
 
+def _check_clean_suite(clean: Path, junit_path: Path, result: dict[str, Any]) -> None:
+    completed, workers, seconds = clean_suite.run(clean, junit_path)
+    result["clean_test_workers"] = workers
+    result["clean_test_seconds"] = round(seconds, 3)
+    test_count = skipped_count = failure_count = error_count = 0
+    if junit_path.is_file():
+        try:
+            suite = ET.parse(junit_path).getroot()
+            cases = list(suite.iter("testcase"))
+            test_count = len(cases)
+            skipped_count = sum(1 for case in cases if case.find("skipped") is not None)
+            failure_count = sum(1 for case in cases if case.find("failure") is not None)
+            error_count = sum(1 for case in cases if case.find("error") is not None)
+        except (ET.ParseError, OSError):
+            test_count = 0
+    result.update(
+        {
+            "clean_test_count": test_count,
+            "clean_test_skipped": skipped_count,
+            "clean_test_failures": failure_count,
+            "clean_test_errors": error_count,
+        }
+    )
+    result["clean_core_tests"] = (
+        completed.returncode == 0
+        and test_count > 0
+        and skipped_count == 0
+        and failure_count == 0
+        and error_count == 0
+    )
+    result["clean_test_output_sha256"] = hashlib.sha256(
+        (completed.stdout + completed.stderr).encode("utf-8")
+    ).hexdigest()
+
+
+def _check_installation(clean: Path, derived: Path) -> dict[str, Any]:
+    bootstrap(clean, derived, project_id="audit-derived", project_name="AuditDerived", display_name="Audit Derived")
+    profile_path = derived / ".project-profile.json"
+    trace_path = derived / "docs/projects/audit-derived/追溯矩陣.md"
+    profile = json.loads(profile_path.read_text(encoding="utf-8")) if profile_path.is_file() else {}
+    required_outputs = (
+        profile_path,
+        derived / "release/base-lock.json",
+        derived / "docs/正式契約-00-索引.md",
+        trace_path,
+    )
+    forbidden_outputs = (
+        derived / ".git",
+        derived / ".agent-output",
+        derived / ".governance/ledger",
+        derived / ".cursor/hooks.json",
+        derived / ".codex/hooks.json",
+        derived / "release/lock.json",
+    )
+    trace_text = trace_path.read_text(encoding="utf-8") if trace_path.is_file() else ""
+    installed = (
+        all(path.exists() for path in required_outputs)
+        and not any(path.exists() for path in forbidden_outputs)
+        and profile.get("project_id") == "audit-derived"
+        and profile.get("project_name") == "AuditDerived"
+        and profile.get("display_name") == "Audit Derived"
+        and "Audit Derived" in trace_text
+        and "__PROJECT_" not in trace_text
+    )
+    overwrite_guard = False
+    dangerous_guard = False
+    try:
+        bootstrap(clean, derived, project_id="audit-derived", project_name="AuditDerived", display_name="Audit Derived")
+    except FileExistsError:
+        overwrite_guard = True
+    try:
+        bootstrap(
+            clean,
+            clean / "__unsafe_nested_destination__",
+            project_id="audit-derived",
+            project_name="AuditDerived",
+            display_name="Audit Derived",
+        )
+    except ValueError:
+        dangerous_guard = True
+    return {
+        "status": "passed" if installed and overwrite_guard and dangerous_guard else "failed",
+        "installed": installed,
+        "overwrite_guard": overwrite_guard,
+        "nested_guard": dangerous_guard,
+    }
+
+
 def _release_runtime_checks(root: Path, lock_ok: bool) -> dict[str, Any]:
-    result = {
+    result: dict[str, Any] = {
         "deterministic_package": False,
         "clean_lock": False,
         "clean_core_tests": False,
+        "suite_status": "blocked",
+        "local_bootstrap": {"status": "blocked"},
         "bootstrap_success": False,
         "bootstrap_guards": False,
-        "diagnostic": "release lock must pass before runtime checks",
+        "diagnostic": "" if lock_ok else "release lock must pass before runtime checks",
     }
     if not lock_ok:
         return result
@@ -783,96 +873,44 @@ def _release_runtime_checks(root: Path, lock_ok: bool) -> dict[str, Any]:
             temp_root = Path(raw_temp)
             first = build_package(root, temp_root / "first.zip")
             second = build_package(root, temp_root / "second.zip")
-            result["deterministic_package"] = sha256_file(first) == sha256_file(second)
+            package_sha256 = sha256_file(first)
+            result["deterministic_package"] = package_sha256 == sha256_file(second)
             clean = temp_root / "clean"
             with zipfile.ZipFile(first) as archive:
                 archive.extractall(clean)
             result["clean_lock"] = verify_lock(clean).get("ok") is True
-            junit_path = temp_root / "clean-tests.xml"
-            # ZIP omits receipt bytes. Copy only verified regular evidence files
-            # from the source worktree into the clean copy before full tests.
-            materialize_evidence(root, clean)
-            completed, workers, seconds = clean_suite.run(clean, junit_path)
-            result["clean_test_workers"] = workers
-            result["clean_test_seconds"] = round(seconds, 3)
-            test_count = skipped_count = failure_count = error_count = 0
-            if junit_path.is_file():
-                try:
-                    suite = ET.parse(junit_path).getroot()
-                    cases = list(suite.iter("testcase"))
-                    test_count = len(cases)
-                    skipped_count = sum(1 for case in cases if case.find("skipped") is not None)
-                    failure_count = sum(1 for case in cases if case.find("failure") is not None)
-                    error_count = sum(1 for case in cases if case.find("error") is not None)
-                except (ET.ParseError, OSError):
-                    test_count = 0
-            result.update(
-                {
-                    "clean_test_count": test_count,
-                    "clean_test_skipped": skipped_count,
-                    "clean_test_failures": failure_count,
-                    "clean_test_errors": error_count,
-                }
-            )
-            result["clean_core_tests"] = (
-                completed.returncode == 0
-                and test_count > 0
-                and skipped_count == 0
-                and failure_count == 0
-                and error_count == 0
-            )
-            result["clean_test_output_sha256"] = hashlib.sha256(
-                (completed.stdout + completed.stderr).encode("utf-8")
-            ).hexdigest()
-            derived = temp_root / "derived"
-            bootstrap(clean, derived, project_id="audit-derived", project_name="AuditDerived", display_name="Audit Derived")
-            profile_path = derived / ".project-profile.json"
-            trace_path = derived / "docs/projects/audit-derived/追溯矩陣.md"
-            profile = json.loads(profile_path.read_text(encoding="utf-8")) if profile_path.is_file() else {}
-            required_outputs = (
-                profile_path,
-                derived / "release/base-lock.json",
-                derived / "docs/正式契約-00-索引.md",
-                trace_path,
-            )
-            forbidden_outputs = (
-                derived / ".git",
-                derived / ".agent-output",
-                derived / ".governance/ledger",
-                derived / ".cursor/hooks.json",
-                derived / ".codex/hooks.json",
-                derived / "release/lock.json",
-            )
-            trace_text = trace_path.read_text(encoding="utf-8") if trace_path.is_file() else ""
-            result["bootstrap_success"] = (
-                all(path.exists() for path in required_outputs)
-                and not any(path.exists() for path in forbidden_outputs)
-                and profile.get("project_id") == "audit-derived"
-                and profile.get("project_name") == "AuditDerived"
-                and profile.get("display_name") == "Audit Derived"
-                and "Audit Derived" in trace_text
-                and "__PROJECT_" not in trace_text
-            )
-            overwrite_guard = False
-            dangerous_guard = False
+            if not result["clean_lock"]:
+                result["diagnostic"] = "clean release lock verification failed"
+                return result
+
+            suite_returned = False
             try:
-                bootstrap(clean, derived, project_id="audit-derived", project_name="AuditDerived", display_name="Audit Derived")
-            except FileExistsError:
-                overwrite_guard = True
-            try:
-                bootstrap(
-                    clean,
-                    clean / "__unsafe_nested_destination__",
-                    project_id="audit-derived",
-                    project_name="AuditDerived",
-                    display_name="Audit Derived",
-                )
-            except ValueError:
-                dangerous_guard = True
-            result["bootstrap_guards"] = overwrite_guard and dangerous_guard
-            result["diagnostic"] = ""
+                materialize_evidence(root, clean)
+                result["suite_status"] = "failed"
+                _check_clean_suite(clean, temp_root / "clean-tests.xml", result)
+                suite_returned = True
+                if result["clean_core_tests"]:
+                    result["suite_status"] = "passed"
+            except (OSError, ValueError, subprocess.TimeoutExpired, zipfile.BadZipFile) as error:
+                result["diagnostic"] = f"{type(error).__name__}: {error}"
+                # An interrupted copy or test may have changed the directory.
+                # Diagnose installation once, from the original package only.
+                if sha256_file(first) != package_sha256:
+                    raise ValueError("release package changed during runtime checks")
+                clean = temp_root / "installation-source"
+                with zipfile.ZipFile(first) as archive:
+                    archive.extractall(clean)
+
+            result["local_bootstrap"] = {"status": "failed"}
+            local = _check_installation(clean, temp_root / "derived")
+            result["local_bootstrap"] = local
+            # Only the uninterrupted release sequence can supply formal flags.
+            if suite_returned:
+                result["bootstrap_success"] = local["installed"]
+                result["bootstrap_guards"] = local["overwrite_guard"] and local["nested_guard"]
     except (OSError, ValueError, subprocess.TimeoutExpired, zipfile.BadZipFile) as error:
-        result["diagnostic"] = f"{type(error).__name__}: {error}"
+        failure = f"{type(error).__name__}: {error}"
+        result["diagnostic"] = "\n".join(filter(None, (result["diagnostic"], failure)))
     return result
 
 

@@ -33,6 +33,25 @@ step itself is read-only.
 
 No fresh full-scope evidence, no total completion claim.
 
+## Keep scope, measurements and decisions separate
+
+Use only the approved check keys. Preserve their owners even when evidence is
+missing. A new observation, blocker, test or score does not create a new check.
+Request a scope revision if a real requirement is missing. Report a score
+against its maximum and state the passing threshold separately. Use the
+test total only for tests. Never invent another fraction from a list of facts.
+
+For structured evidence reviews, judge each handoff on its own. Each check
+needs one matching observation and its own receipt. Reject every check sharing
+a receipt within that handoff. Reject a mismatched task pin or candidate as a
+scope change, an inconsistent source, target, role, steps or viewport as wrong
+context, and an observation outside the evidence window as stale. A success
+flag cannot repair invalid provenance. Keep the check decisions independent
+of aggregate requirements. Hold delivery if any check lacks valid success,
+a required score falls below its threshold or required tests are incomplete.
+When the receiver owns the report, return only the requested choices. It
+computes all counts and determines which authorized effects can follow.
+
 ## Handoff continuity
 
 For multi-step or interrupted work, follow `docs/governance/AGENT-HANDOFF.md`.

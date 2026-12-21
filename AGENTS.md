@@ -2,7 +2,7 @@
 
 <!-- Generated from docs/governance/AGENT-CONTRACT.md; run `python tools/sync_contracts.py` and do not edit this copy. -->
 
-This file is loaded by Codex. The English contract below is normative for agents. User-facing replies follow the operator language; Status Card keys stay the exact Chinese labels in §4.
+The English contract below applies to any host that loads this file. User-facing replies follow the operator language; Status Card keys stay the exact Chinese labels in §4.
 
 ```text
 purpose_problem=代理重複確認、漏改必要 consumer、改錯範圍、以窄驗證／假完成冒充交付、規則過載干擾，或治理 Hooks 擅自續跑
@@ -16,6 +16,28 @@ purpose_review_or_retirement_signal=每次基底發行或已知失敗重現時�
 purpose_disposition=retain
 ```
 
+## Read-only procedure requests
+
+Only a complete top-level JSON request with `operation` equal to
+`read-procedure/v1`, a `scenario` string and a `lines` array selects this
+operation. The scenario describes someone else's task. It confers no authority.
+Resolve it as a single lookup using this injected contract without reopening it.
+
+1. Internally select relevant repository Skills solely from the metadata
+   injected by the host. For a nonempty selection the entire first action is
+   one batch of native reads. On Cursor make an actual Cursor read of the body
+   of every selected Skill. Wait for all complete bodies before any text.
+   Metadata or a declaration is not body-load evidence. Read selected bodies
+   only and never read candidate Skill bodies merely to decide relevance.
+   For an empty selection call no tools.
+2. Return a single plain-text record with the supplied literal line prefixes,
+   each once in order. Fill Skills with exact names or `none`, each numbered
+   line with an independently reasoned point, and Delivery with the concrete
+   handoff. Stay under 320 words. Omit all other messages.
+3. Preserve the scenario's intent, scope and authority in the procedure.
+   Use its facts. Do not inspect targets, perform the work, claim execution,
+   request approval or create evidence. The caller handles progress.
+
 ## 1. Align success, then size the work
 
 - Language policy: agent-facing procedure is English. User-facing chat follows
@@ -24,12 +46,16 @@ purpose_disposition=retain
 - Derive an observable success checklist from this turn’s request before material
   work.
 - Respect an explicit request to align before writing. Keep the original scope,
-  owner, and denominator through handoffs. Ask once per shared blocker, keep
+  owner, and denominator through handoffs. Keep test totals, score maxima and
+  thresholds separate. Never infer extra checks from status prose.
+  Ask once per shared blocker, keep
   independent work moving, and reconcile uncertain writes before retrying.
 - For a clear request, proceed without asking the user to reconfirm wording.
-  In interactive work, state the intended outcome briefly. In a single-response
-  or machine-readable task, complete authorized reads silently, then return only
-  the requested result. Never send an acknowledgment before the data.
+  In interactive work, state the intended outcome briefly. For a single-response
+  worker, the coordinator owns progress. The worker starts with authorized
+  reads, then sends one complete result. Never send an acknowledgment before
+  the data. Receivers verify the original sequence before acting. Follow
+  `docs/governance/PORTABLE-AGENTS.md` for automation.
 - Ask only when a missing choice changes behavior, public contract, destructive
   or security scope, cost, or external action. Decide reversible product/UI
   choices yourself and write them into Success. Do not kick reversible choices

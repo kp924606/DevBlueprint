@@ -17,6 +17,16 @@
    then compare every member with the reviewed source. Publish a new version
    for corrections. Keep previous releases available for rollback.
 
+Keep the build directory under the receiver's control. Packaging uses
+exclusive hard-link creation by default, even if another writer creates
+the destination during the build. Only explicit `--overwrite` requests
+replacement. Building an archive alone grants no release authority.
+
+When required evidence is unavailable or the clean suite times out,
+`tools/audit.py` checks installation and both destination guards from a
+fresh extraction of the same verified ZIP. Inspect `local_bootstrap` for
+these diagnostics. Formal runtime checks still require the complete run.
+
 ## 發行與驗證
 
 本目錄的 manifest／hash lock 只保護可重用基底的發行內容，不是工作流程閘門，
@@ -64,7 +74,7 @@ python tools/audit.py --asset-review-scaffold release/evidence/agent-assets-inde
 若 Host discovery 已是非 PASS，runner 會保留未執行案例 identity 並標示
 `attempted=false`，且不啟動任一 Host 的 behavior。若 behavior 中途外部失效，peer Host 只完成
 當下已發出的一案，之後也停止；未執行列不計分。
-正式 record 前可先執行 `python tools/host_smoke.py preflight`；它以四-Skill 正向複合案檢查雙 Host，
+正式 `record` 內含獨立預檢，無須另跑 `preflight`。先核對雙主機的原生交付判讀，再比對兩階段同一代表案的派工輸入，正式首案必須各自重新通過，才會繼續後續案例。單獨預檢僅作雙 Host 診斷，
 不建立或更新 release evidence。裸 timeout 是 fail；只有明確 usage／rate／quota／capacity／spend
 marker 才是 pending-external。正式收據另要求 Host 版號在完整矩陣前後完全一致，且 Cursor 的
 非專案 Hooks 明確列為不可由本 repository 斷言。

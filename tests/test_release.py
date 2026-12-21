@@ -402,3 +402,19 @@ def test_generated_profile_matches_closed_schema(tmp_path):
     profile = json.loads((destination / ".project-profile.json").read_text(encoding="utf-8"))
     validate_profile(profile, require_project_id=True)
     assert profile["project_id"] == "schema-check"
+
+
+def test_default_package_never_replaces_a_competing_output(tmp_path, monkeypatch, clean_release):
+    output = tmp_path / "incoming.zip"
+    original = release_module.read_locked_release_file
+
+    def produce(*args, **kwargs):
+        if not output.exists():
+            output.write_bytes(b"peer")
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(release_module, "read_locked_release_file", produce)
+    with pytest.raises(FileExistsError):
+        build_package(clean_release, output)
+    assert output.read_bytes() == b"peer"
+    assert not list(tmp_path.glob(".incoming.zip.*.tmp"))

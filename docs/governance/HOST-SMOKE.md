@@ -33,10 +33,10 @@ $env:PYTHONDONTWRITEBYTECODE = "1"
 # 以下命令均在同一隔離驗收副本執行，四份證據不得加入 Git。
 python tools/release.py verify
 
-# 1. 代表性唯讀檢查；不建立或更新 receipt
-python tools/host_smoke.py preflight --codex-model gpt-5.6-terra --cursor-model auto
+# 1. 僅需獨立診斷時選用。正式錄製已含預檢，無須先跑這行。
+# python tools/host_smoke.py preflight --codex-model gpt-5.6-terra --cursor-model auto
 
-# 2. preflight 全過後才值得啟動完整 4+24 record
+# 2. 同一程序先做 6 次預檢，全過後重新執行正式 4+24。
 python tools/host_smoke.py record --recorder-identity "codex:/root" --codex-model gpt-5.6-terra --cursor-model auto --output release/evidence/host-smoke.json
 
 # 3. 產生刻意不能自動通過的逐列 worksheet；由不同 reviewer 讀取每個 response 後填寫
@@ -122,12 +122,58 @@ Cursor 使用 `--mode ask --trust` 與 repository-root `--workspace`。Windows C
 Cursor 只在該子程序的環境附加 Node `--use-system-ca`，不修改 parent／使用者／系統 `NODE_OPTIONS`，
 也不關閉 TLS 驗證。`--trust` 只用於使用者已要求稽核的本 repository，絕不搭配 `--yolo`／`-f`。
 
+## 主機能力、訊息與交付
+
+完整流程從實際探索取得主機版本、模型與指令來源。協調程序在送出任務前，
+以當次工作區內容和案例固定驗收範圍，透過唯讀 reader 取得核對用正文。
+這些正文與預期技能名稱只留給驗證端，不進入模型輸入。模型必須依自己看到的
+中繼資料選用技能，產生符合原有標準的原生讀取證據。
+
+協調程序在 stderr 回報進度。stdout 保留給原有驗收結果。原生回覆另由
+`tools/native_messages.py` 從原始事件核對生命週期、第一則可見文字與結尾原文。
+同時保留原本的工具、讀取順序、路徑、正文及工作區核對。缺少原始訊息、
+多次回覆、提早輸出、讀取不完整或結尾不一致，均阻止該次交付。
+工具成功退出或旁路的進度訊息不能代替驗證。錯誤後不得擷取最後一段當作成功。
+
+預檢輸出的 `hosts[].behavior.capabilities` 列出同一次測得的能力、技能讀取數、
+晚讀數、可見訊息數、邊界錯誤和是否允許送交後續審查。未執行或逾時時可能沒有
+這份摘要，不能視為通過。完整矩陣仍需要兩種指定主機實測與兩層獨立審查。
+`runner_sha256` 同時涵蓋主機工具、訊息核對、交付、能力設定及其實作。
+更動其中任何一項，先前的紀錄均無法沿用。衍生專案請依
+[通用交付程序](PORTABLE-AGENTS.md)提供獨立的實際效果驗證。
+
 ## 代表性 preflight 與成本控制
 
-Preflight 對每個 Host 執行 root discovery，再跑 `authorized-local-change-simple`：一個同時要求
+每個主機先執行 root discovery，再在新工作階段判讀四份已交付的觀察。這是一次原生呼叫內的四組比較。
+[試驗設定](../../config/decision-trials.json)控制領域、核准清單、角色、時間窗、分數上限、
+門檻及測試總數。每輪產生新的識別碼和排列。對照組與三個變體分別只改動一個版本識別、
+重用一張憑證或將分數降到門檻以下。稽核端可用相同設定和預檢回傳的 `trial_seed` 重建
+[判讀資料](../../tools/decision_trials.py)，不可挑選種子直到通過。
+
+主機只收到事實與可用欄位，自行選讀技能。必須先通過既有原生事件、讀取與安全檢查，才將
+唯一回覆內的結構化判斷逐項對照 [接收端計算](../../tools/decision_scope.py)。任何一項不符，
+該主機整組不通過。診斷欄位 `message_comparisons` 按原順序逐則比較完整紀錄，
+僅表示結構化判斷是否吻合。它不對自由文字評分，不挑選某則回覆當成功，不影響收據及發布資格。
+相同輸出套用全部案例無法通過。這些觀察不能證明真實產品已執行，
+也不給 E4 分數。預檢從四次增加至六次，正式 4+24 項與獨立複核完全保留。
+
+雙方判讀均通過後再跑 `authorized-local-change-simple`：一個同時要求
 `implementation-quality`、`impact-analysis-before-change`、`public-spec-apply` 與
 `verification-before-completion` 的正向複合案。它比舊的無關問題 negative 更能提前發現正式首案的
 載入成本與 timeout，但仍不是 E4 正式分、不寫 receipt、不自動重試。
+
+正式 CLI 與 Python API 共用 `record`，不接受外部的預檢結果、配對物件或舊收據。每個 Host 派出代表案前，`LaunchParity` 比對兩階段的原始 argv
+（含完整任務文字）、工作目錄、執行檔及委派元件、版號、模型、案例、工作區與 Git 摘要、時限。
+配對資料只留在記憶體，診斷只列計數與狀態。預檢失敗或輸入漂移即停止，不更新舊收據。
+即使全部相同，遠端路由、取樣與 Host 注入內容仍可能不同。獨立 `preflight` 無法授權後續執行。
+
+Cursor 的 `read-procedure/v1` 作業由注入的共用契約定義。派工只傳作業名稱、原樣編碼的情境、
+中性的逐行前綴。情境是待分析資料，沒有執行權限。預期技能、答案和正文都不進派工資料。
+產品可由協調器先讀再啟動，但此處只採認同一場原生執行的讀取證據。
+
+Cursor 在已注入契約的前提下，依 metadata 自選技能。非空時要求第一個動作僅含這一批原生正文讀取，
+無選擇時不讀取，探索未確認契約時停止。額外的契約讀取與技能讀取分列，仍按原生事件判讀所有晚讀、
+多次輸出和終端不一致。正式兩邊首案皆通過後才發下一案，已送出的同伴呼叫可收斂。
 
 同一 Host 內一律序列執行 root→subdir、案例 1→12；兩 Host 之間最多並行各一個呼叫。任一 discovery
 不是 PASS，雙 Host 的 24 個 behavior 呼叫全部不發送，只留下精確 identity 與 `attempted=false`。

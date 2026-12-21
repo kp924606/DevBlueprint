@@ -331,7 +331,9 @@ def build_package(root: Path, output: Path, *, overwrite: bool = False) -> Path:
     report = verify_lock(root)
     if not report["ok"]:
         raise ValueError(f"release lock verification failed: {report}")
-    output = output.resolve()
+    if output.is_symlink():
+        raise ValueError("Refuse a symbolic link as package output")
+    output = output.parent.resolve() / output.name
     if output.exists() and not overwrite:
         raise FileExistsError(f"output already exists: {output}")
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -342,7 +344,9 @@ def build_package(root: Path, output: Path, *, overwrite: bool = False) -> Path:
     files = collect_release_files(root, manifest)
     files_by_relative = {path.relative_to(root).as_posix(): path for path in files}
     lock_relative = lock_path.relative_to(root).as_posix()
-    temporary = output.with_name(f".{output.name}.{os.getpid()}.tmp")
+    descriptor, name = tempfile.mkstemp(prefix=f".{output.name}.", suffix=".tmp", dir=output.parent)
+    os.close(descriptor)
+    temporary = Path(name)
     try:
         with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
             for relative in sorted([*files_by_relative, lock_relative]):
@@ -359,7 +363,10 @@ def build_package(root: Path, output: Path, *, overwrite: bool = False) -> Path:
         post_report = verify_lock(root)
         if not post_report["ok"] or lock_path.read_bytes() != lock_bytes:
             raise ValueError(f"release changed during package build: {post_report}")
-        temporary.replace(output)
+        if overwrite:
+            temporary.replace(output)
+        else:
+            os.link(temporary, output)
     finally:
         temporary.unlink(missing_ok=True)
     return output

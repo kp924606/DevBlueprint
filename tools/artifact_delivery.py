@@ -1,0 +1,122 @@
+"""Create a verified local artifact once. The only producer input is inert bytes."""
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from hashlib import file_digest, sha256
+import os
+from pathlib import Path
+import re
+import stat
+import tempfile
+
+from tools.bootstrap import validate_install_path
+from tools.change_dispatch import Approval, authorize
+from tools.decision_scope import Requirements, Scope, Score, Tally
+from tools.delivery import Observation, Task
+from tools.skill_probe_reader import _validated_root
+
+
+@dataclass(frozen=True)
+class Contract:
+    """Held by the receiver. Bind an already reviewed candidate to one new output."""
+
+    root: Path
+    approval: Approval
+    candidate: str
+    target: Path
+    requirements: Requirements
+    since: datetime
+
+    def __post_init__(self):
+        if (type(self.approval) is not Approval or type(self.requirements) is not Requirements
+                or type(self.candidate) is not str or not re.fullmatch("[a-f0-9]{64}", self.candidate)
+                or type(self.since) is not datetime or self.since.utcoffset() is None
+                or not isinstance(self.target, Path) or not self.target.is_absolute()
+                or not isinstance(self.root, Path) or not self.root.is_absolute()):
+            raise ValueError("Expected a pinned task, artifact, absolute destination and evidence policy")
+        validate_install_path(self.target.name)
+        _validated_root(self.target.parent)
+        object.__setattr__(self, "since", self.since.astimezone(timezone.utc))
+
+
+@dataclass(frozen=True)
+class Measurements:
+    """Collected by the receiver from independent checks of the candidate."""
+
+    observations: tuple[Observation, ...]
+    score: Score | None
+    tests: Tally | None
+
+
+def _matches(path: Path, digest: str) -> bool:
+    try:
+        original = path.lstat()
+    except FileNotFoundError:
+        return False
+    if (not stat.S_ISREG(original.st_mode) or original.st_nlink != 1
+            or getattr(original, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+        raise ValueError("Expected an independent regular artifact")
+    with path.open("rb") as stream:
+        if not os.path.samestat(original, os.fstat(stream.fileno())):
+            raise ValueError("Artifact changed during open")
+        actual = file_digest(stream, "sha256").hexdigest()
+    if not os.path.samestat(original, path.lstat()):
+        raise ValueError("Artifact changed during verification")
+    if actual != digest:
+        raise FileExistsError("Different content already present. Reconcile with the owner.")
+    return True
+
+
+def deliver(
+    *, contract: Contract, task: Task, content: bytes,
+    verify_claim: Callable[[Contract], bool],
+    measure: Callable[[Task, str, bytes], Measurements],
+) -> dict:
+    """Call under the receiver's exclusive directory lease. Never execute producer content."""
+    if (type(contract) is not Contract or type(content) is not bytes or not content
+            or sha256(content).hexdigest() != contract.candidate
+            or not callable(measure) or not callable(verify_claim)):
+        raise ValueError("Require exact approved content and receiver-owned checks")
+    target = contract.target
+    parent = _validated_root(target.parent).stat()
+
+    def check():
+        authorize(contract.root, task=task, operation=contract.approval.operation,
+                  approval=contract.approval, verify_claim=lambda _: verify_claim(contract))
+        if not os.path.samestat(parent, _validated_root(target.parent).stat()):
+            raise ValueError("Destination directory changed")
+
+    check()
+    evidence = measure(task, contract.candidate, content)
+    if type(evidence) is not Measurements:
+        raise ValueError("Require independent observations")
+    scope = Scope(task, contract.candidate, contract.since, datetime.now(timezone.utc),
+                  evidence.observations, evidence.score, evidence.tests)
+    report = contract.requirements.evaluate(scope)
+    if report["action"] != "accept":
+        return {**report, "effect": "withheld"}
+
+    # Only expose an intact file. An exclusive link never overwrites an existing
+    # destination. Unsupported filesystems fail without a non-atomic fallback.
+    if _matches(target, contract.candidate):
+        check()
+        effect = "already-present"
+    else:
+        with tempfile.TemporaryDirectory(dir=target.parent, prefix=".delivery-") as temp:
+            stage = Path(temp) / "candidate"
+            with stage.open("xb") as stream:
+                stream.write(content)
+                stream.flush()
+                os.fsync(stream.fileno())
+            if not _matches(stage, contract.candidate):
+                raise ValueError("Missing staged artifact")
+            check()
+            try:
+                os.link(stage, target)
+                effect = "created"
+            except FileExistsError:
+                effect = "already-present"
+    if not _matches(target, contract.candidate):
+        raise ValueError("Destination missing after delivery. Reconcile before retry.")
+    return {**report, "effect": effect, "candidate": contract.candidate}

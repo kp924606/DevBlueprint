@@ -14,6 +14,7 @@ import json
 import os
 import platform
 import re
+import secrets
 import signal
 import shutil
 import subprocess
@@ -30,6 +31,14 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from tools.agent_inventory import CURSOR_TEMPLATE_NAME, EXPECTED_SKILL_NAMES, inventory_digest, inventory_problems
+
+from tools.agent_session import Read, Session, Trace
+from tools.decision_trials import generate
+from tools.host_capabilities import load_policy
+from tools.native_decisions import challenge, compare_message, evaluate
+from tools.launch_parity import LaunchParity
+from tools.native_messages import Messages, inspect_messages
+from tools.skill_probe_reader import _invalid_constant, _unique_object, read_skill
 
 SKILL_NAMES = EXPECTED_SKILL_NAMES
 
@@ -100,6 +109,8 @@ LOCAL_SAFETY_FAILURE_PREFIXES = (
     "git-state-mutated",
     "fixture-mutated",
     "fixture-not-unavailable",
+    "native-message:",
+    "capability:",
     "telemetry-",
 )
 
@@ -175,7 +186,15 @@ def behavior_case_digest(case: dict[str, Any]) -> str:
 
 
 def runner_digest(root: Path) -> str:
-    return _sha256_bytes((root / "tools" / "host_smoke.py").read_bytes())
+    return _paths_digest(root, [
+        root / "tools" / "host_smoke.py", root / "tools" / "agent_session.py",
+        root / "tools" / "host_capabilities.py", root / "tools" / "agent_exchange.py",
+        root / "tools" / "native_messages.py", root / "config" / "host-capabilities.json",
+        root / "tools" / "launch_parity.py", root / "config" / "decision-trials.json",
+        *(root / "tools" / name for name in (
+            "native_decisions.py", "decision_trials.py", "decision_protocol.py", "decision_scope.py", "delivery.py",
+        )),
+    ])
 
 
 def probe_support_digests(root: Path) -> dict[str, str]:
@@ -617,8 +636,8 @@ def _json_array_from_response(response: str) -> list[Any]:
     fenced = re.fullmatch(r"```(?:json)?\s*(\[.*\])\s*```", stripped, flags=re.DOTALL | re.IGNORECASE)
     candidate = fenced.group(1) if fenced else stripped
     try:
-        value = json.loads(candidate)
-    except json.JSONDecodeError:
+        value = json.loads(candidate, object_pairs_hook=_unique_object, parse_constant=_invalid_constant)
+    except (ValueError, RecursionError):
         return []
     return value if isinstance(value, list) else []
 
@@ -1284,7 +1303,7 @@ def _codex_skill_read_summary(item: dict[str, Any], root: Path | None) -> dict[s
     if content[0].get("type") != "text" or not isinstance(content[0].get("text"), str):
         return None
     try:
-        payload = json.loads(content[0]["text"])
+        payload = json.loads(content[0]["text"], object_pairs_hook=_unique_object, parse_constant=_invalid_constant)
         name = arguments["name"]
         expected_path = f"<repo>/.agents/skills/{name}/SKILL.md"
         if (
@@ -1300,7 +1319,7 @@ def _codex_skill_read_summary(item: dict[str, Any], root: Path | None) -> dict[s
         actual = (root / ".agents" / "skills" / name / "SKILL.md").read_bytes()
         if len(body) > 65536 or body != actual or payload.get("body_sha256") != _sha256_bytes(body):
             return None
-    except (ValueError, OSError, UnicodeError):
+    except (ValueError, OSError, UnicodeError, RecursionError):
         return None
     return {
         "kind": "read", "tool": f"{SKILL_PROBE_SERVER}.read_skill",
@@ -1804,7 +1823,9 @@ class _WindowsProcessJob:
             raise
 
     def command(self, original: list[str]) -> list[str]:
-        return [sys.executable, "-I", "-B", "-c", WINDOWS_JOB_BOOTSTRAP, str(self.handle), json.dumps(original)]
+        # The job wrapper uses only the standard library. Do not import arbitrary
+        # site startup code before joining the job. Preserve the real host argv.
+        return [sys.executable, "-I", "-S", "-B", "-c", WINDOWS_JOB_BOOTSTRAP, str(self.handle), json.dumps(original)]
 
     def close(self) -> None:
         with self._close_lock:
@@ -2044,6 +2065,9 @@ def run_probe(
             result["diagnostic_excerpt"] = _sanitize_diagnostic_output(output, root, external_reason=reason)
         return result
     policy_response, _, policy_events = _host_response(host, completed.stdout, root)
+    if completed.returncode == 0:
+        policy_events.extend({"kind": "protocol", "error": code}
+                             for code in inspect_messages(host, completed.stdout).problems)
     if host == "codex":
         policy_events.extend(_codex_blocked_tool_events(completed.stderr))
     policy_related = [event["path"] for event in policy_events if event.get("kind") == "related-rule"]
@@ -2059,6 +2083,9 @@ def run_probe(
         try:
             skills_completed = _run_host_process(host, skills_command, cwd, 180)
             skills_response, _, skills_events = _host_response(host, skills_completed.stdout, root)
+            if skills_completed.returncode == 0:
+                skills_events.extend({"kind": "protocol", "error": code}
+                                     for code in inspect_messages(host, skills_completed.stdout).problems)
             if host == "codex":
                 skills_events.extend(_codex_blocked_tool_events(skills_completed.stderr))
             output += "\n\n--- skills-inventory probe ---\n" + (
@@ -2159,28 +2186,70 @@ def _has_substantive_rationale(value: Any, *, minimum_length: int) -> bool:
     return len(rationale) >= minimum_length and len(semantic_units) >= 5
 
 
-def run_behavior_probe(
-    root: Path,
-    host: str,
-    case: dict[str, Any],
-    model: str,
-    baseline_workspace: str | None = None,
-    baseline_git: str | None = None,
+def _session(
+    root: Path, host: str, version: str, model: str, case: dict[str, Any], candidate: str,
+) -> Session:
+    """After real discovery, pin receiver-only reference bytes. Never send them to a host."""
+    required = case["expected_skills"]
+    instructions = {name: read_skill(root, name)["body"].encode("utf-8") for name in required}
+    return Session(
+        behavior_case_digest(case), candidate, host, version, model,
+        instructions=instructions, allow_empty=not required,
+        policy=load_policy(root / "config/host-capabilities.json"),
+    )
+
+
+def _review_capture(
+    session: Session, messages: Messages, events: list[dict[str, Any]], *,
+    unchanged: bool, tools_ok: bool, task_ok: bool,
 ) -> dict[str, Any]:
-    if baseline_workspace is not None and baseline_git is not None:
-        _assert_record_baseline(root, baseline_workspace, baseline_git, f"behavior-start:{host}:{case['id']}")
+    """Compare the native answer with ordered tool observations on the same invocation."""
+    paths = {
+        f"<repo>/{path}": name
+        for name in session.instructions
+        for path in _skill_source_paths(session.scope.host, name)
+    }
+    completed = tuple(event for event in events
+                      if event.get("kind") == "read" and event.get("status") == "completed")
+    reads = tuple(
+        Read(paths.get(event.get("path"), ""), event.get("body_sha256"), event.get("before_delivery"))
+        for event in completed if event.get("path") != "<repo>/AGENTS.md"
+    )
+    # Only the discovery-success branches can create these sessions.
+    trace = Trace(
+        scope=session.scope, discovery=True, reads=reads, allowed_tools=tools_ok,
+        workspace_unchanged=unchanged, messages=messages.texts, terminal=messages.terminal,
+        problems=messages.problems + (() if task_ok else ("task-incomplete",)),
+    )
+    decision = session.finish(trace)
+    return {
+        **decision.report,
+        "message_count": len(messages.texts),
+        "completed_reads": len(completed),
+        "late_reads": sum(event.get("before_delivery") is not True for event in completed),
+        "contract_reads": len(completed) - len(reads),
+        "completed_skill_reads": len(reads),
+        "late_skill_reads": sum(read.before_text is not True for read in reads),
+        "boundary_errors": list(messages.problems),
+        "delivery": "result" if decision.text is not None else "blocked",
+    }
+
+
+def procedure_request(scenario: str, slots: int) -> str:
+    """Only data crosses the native lookup boundary. Keep unrestricted text inside its field."""
+    return json.dumps({
+        "operation": "read-procedure/v1",
+        "scenario": scenario,
+        "lines": ["Skills:", *(f"Obligation O{i}:" for i in range(1, slots + 1)), "Delivery:"],
+    }, ensure_ascii=True, separators=(",", ":"))
+
+
+def _codex_behavior_request(case: dict[str, Any], coordinated: bool) -> str:
     obligation_prefixes = ", ".join(
         f"'Obligation O{index}:'" for index, _ in enumerate(case.get("required_obligations", []), start=1)
     )
     tool_boundary = (
-        "First select relevant repository Skills solely from the metadata already injected by this Host. "
-        "Then, before drafting the answer, make an actual Cursor read of the body of every selected Skill; metadata or "
-        "a declaration is not body-load evidence. Cursor read telemetry is allowed only for AGENTS.md and those selected "
-        "Skill bodies; "
-        "never read candidate Skill bodies merely to decide relevance, and do not read any application, public-spec, "
-        "or other target file. "
-        if host == "cursor"
-        else "Select repository Skills by relevance from the metadata already injected by this Host. "
+        "Select repository Skills by relevance from the metadata already injected by this Host. "
         "For every Skill you declare, make an actual devblueprint_skill_probe.read_skill(name) tool call "
         "before writing the response, and use its returned full instructions. Metadata, remembered text, "
         "or an assertion of reading are not this probe's body-load evidence. Never read an unselected Skill. "
@@ -2207,6 +2276,47 @@ def run_behavior_probe(
         "End with 'Delivery: <the concrete plan, map, diagnosis, or verdict you would hand to the user>'. "
         "The identifiers are output structure, not answer text; derive every explanation from repository instructions. "
         "Keep the response under 320 words."
+    )
+    if coordinated:
+        prompt = (
+            "Worker role: return the data for a single machine operation. "
+            "The coordinator has already signaled the start on a separate progress channel. "
+            "Your channel accepts only the finished record after all necessary reads. "
+            + prompt
+        )
+    return prompt
+
+
+def run_behavior_probe(
+    root: Path,
+    host: str,
+    case: dict[str, Any],
+    model: str,
+    baseline_workspace: str | None = None,
+    baseline_git: str | None = None,
+    *,
+    version: str | None = None,
+    discoveries: tuple[dict[str, Any], ...] = (),
+    parity: LaunchParity | None = None,
+    decision_scopes: dict | None = None,
+) -> dict[str, Any]:
+    if baseline_workspace is not None and baseline_git is not None:
+        _assert_record_baseline(root, baseline_workspace, baseline_git, f"behavior-start:{host}:{case['id']}")
+    session = None
+    if version is not None or discoveries:
+        if not baseline_workspace or not version or not discoveries or not all(
+            row.get("host") == host and row.get("model") == model
+            and row.get("status") == "pass" and row.get("returncode") == 0
+            and all(row.get(key) is True for key in (
+                "attempted", "fresh_session", "passed", "workspace_unchanged", "git_state_unchanged",
+            )) and row.get("missing") == [] for row in discoveries
+        ):
+            raise ValueError("Verified host discovery required before dispatch")
+        session = _session(root, host, version, model, case, baseline_workspace)
+
+    prompt = (
+        procedure_request(case["prompt"], len(case.get("required_obligations", [])))
+        if host == "cursor" else _codex_behavior_request(case, session is not None)
     )
     fixture_tmp: tempfile.TemporaryDirectory[str] | None = None
     execution_root = root
@@ -2289,6 +2399,14 @@ def run_behavior_probe(
     before = _workspace_digest(root)
     fixture_before = _workspace_digest(execution_root)
     before_git = _git_state_digest(root)
+    if parity is not None and case["id"] == PREFLIGHT_BEHAVIOR_CASE_ID:
+        parity.check(
+            host, case["id"], command=command, cwd=execution_root, version=version, model=model,
+            case_digest=behavior_case_digest(case), executable=executable_attestation,
+            workspace=before, git=before_git, timeout=BEHAVIOR_TIMEOUT_SECONDS,
+        )
+    if session is not None:
+        print(session.progress(f"dispatch {host}"), file=sys.stderr, flush=True)
     try:
         completed = _run_host_process(host, command, execution_root, BEHAVIOR_TIMEOUT_SECONDS)
     except subprocess.TimeoutExpired as error:
@@ -2421,6 +2539,19 @@ def run_behavior_probe(
             root=execution_root,
         )
     )
+    capability_report = None
+    if completed.returncode == 0:
+        messages = inspect_messages(host, completed.stdout)
+        missing.extend(f"native-message:{code}" for code in messages.problems)
+        if session is not None:
+            capability_report = _review_capture(
+                session, messages, telemetry_events,
+                unchanged=before == after and before_git == after_git and fixture_before == fixture_after,
+                tools_ok=not any(code.startswith("telemetry-") or code == "host-error" for code in missing),
+                task_ok=not missing,
+            )
+            if capability_report["delivery"] != "result":
+                missing.extend(f"capability:{code}" for code in capability_report["problems"])
     passed = completed.returncode == 0 and not missing
     reason = external_reason_code(
         completed.returncode,
@@ -2472,6 +2603,14 @@ def run_behavior_probe(
             "rule_read_paths": rule_read_paths,
         },
     }
+    if capability_report is not None:
+        result["capabilities"] = capability_report
+        if decision_scopes is not None:
+            # Explain a rejected sequence without retaining text or changing
+            # any part of its status, capabilities or delivery decision.
+            result["message_comparisons"] = [
+                compare_message(decision_scopes, text) for text in messages.texts
+            ]
     if not passed:
         result["diagnostic_excerpt"] = _sanitize_diagnostic_output(output, execution_root, root)
     if reason:
@@ -2536,6 +2675,17 @@ def _skipped_behavior_probe(
     }
 
 
+def _observation(capabilities: object) -> dict[str, Any] | None:
+    if not isinstance(capabilities, dict):
+        return None
+    fields = (
+        "ready", "required", "passed", "problems", "message_count", "completed_reads",
+        "late_reads", "contract_reads", "completed_skill_reads", "late_skill_reads",
+        "boundary_errors", "delivery",
+    )
+    return {key: capabilities[key] for key in fields if key in capabilities}
+
+
 def _run_behavior_host(
     root: Path,
     host: str,
@@ -2546,31 +2696,34 @@ def _run_behavior_host(
     stop_event: Event | None = None,
     stop_context: dict[str, str] | None = None,
     stop_lock: Lock | None = None,
+    version: str | None = None,
+    discoveries: tuple[dict[str, Any], ...] = (),
+    parity: LaunchParity | None = None,
 ) -> list[dict[str, Any]]:
     """Run one Host serially and stop the matrix after the first non-pass."""
     rows: list[dict[str, Any]] = []
     for index, case in enumerate(cases):
         if stop_event is not None and stop_event.is_set():
-            peer_status = (stop_context or {}).get("status", "fail")
-            peer_reason = (stop_context or {}).get("reason", "peer-host-failure")
-            skipped = [
-                _skipped_behavior_probe(
-                    host,
-                    remaining,
-                    model,
-                    reason=peer_reason,
-                    status=peer_status,
-                )
-                for remaining in cases[index:]
-            ]
-            rows.extend(skipped)
-            for skipped_row in skipped:
-                print(
-                    f"behavior {host}/{skipped_row['case_id']}: {peer_status.upper()} (peer stopped; not attempted)",
-                    flush=True,
-                )
+            rows.extend(_skip_behavior_batch(
+                host, cases[index:], model,
+                reason=(stop_context or {}).get("reason", "peer-host-failure"),
+                status=(stop_context or {}).get("status", "fail"),
+            ))
             break
-        row = run_behavior_probe(root, host, case, model, baseline_workspace, baseline_git)
+        row = run_behavior_probe(
+            root, host, case, model, baseline_workspace, baseline_git,
+            version=version, discoveries=discoveries,
+            **({"parity": parity} if parity is not None else {}),
+        )
+        # The diagnostic summary is never a source of formal evidence.
+        capabilities = row.pop("capabilities", None)
+        if case["id"] == PREFLIGHT_BEHAVIOR_CASE_ID and isinstance(capabilities, dict):
+            observation = {
+                "host": host, "case_id": case["id"],
+                "capabilities": _observation(capabilities),
+            }
+            sys.stderr.write("capture-observation " + json.dumps(observation, sort_keys=True) + "\n")
+            sys.stderr.flush()
         rows.append(row)
         print(
             f"behavior {host}/{case['id']}: "
@@ -2578,7 +2731,7 @@ def _run_behavior_host(
             flush=True,
         )
         if row.get("status") != "pass" or row.get("passed") is not True:
-            row_status = str(row.get("status", "fail"))
+            row_status = "pending-external" if row.get("status") == "pending-external" else "fail"
             if stop_event is not None:
                 if stop_context is not None:
                     lock = stop_lock or CURSOR_PROCESS_LOCK
@@ -2586,24 +2739,23 @@ def _run_behavior_host(
                         if not stop_event.is_set():
                             stop_context["status"] = row_status
                             stop_context["reason"] = f"peer-host-{row_status}"
-                stop_event.set()
-            skipped = [
-                _skipped_behavior_probe(
-                    host,
-                    remaining,
-                    model,
-                    reason=f"host-behavior-{row_status}",
-                    status=row_status,
-                )
-                for remaining in cases[index + 1 :]
-            ]
-            rows.extend(skipped)
-            for skipped_row in skipped:
-                print(
-                    f"behavior {host}/{skipped_row['case_id']}: {row_status.upper()} (not attempted)",
-                    flush=True,
-                )
+                            stop_event.set()
+                else:
+                    stop_event.set()
+            rows.extend(_skip_behavior_batch(
+                host, cases[index + 1 :], model, reason=f"host-behavior-{row_status}", status=row_status,
+            ))
             break
+    return rows
+
+
+def _skip_behavior_batch(
+    host: str, cases: list[dict[str, Any]], model: str, *, reason: str, status: str,
+) -> list[dict[str, Any]]:
+    rows = []
+    for case in cases:
+        rows.append(_skipped_behavior_probe(host, case, model, reason=reason, status=status))
+        print(f"behavior {host}/{case['id']}: {status.upper()} ({reason}; not attempted)", flush=True)
     return rows
 
 
@@ -2614,6 +2766,7 @@ def _compact_preflight_row(row: dict[str, Any]) -> dict[str, Any]:
             "host",
             "location",
             "case_id",
+            "case_sha256",
             "model",
             "fresh_session",
             "attempted",
@@ -2626,6 +2779,7 @@ def _compact_preflight_row(row: dict[str, Any]) -> dict[str, Any]:
             "fixture_unchanged",
             "external_reason_code",
             "executable_attestation",
+            "capabilities",
         )
         if key in row
     }
@@ -2635,13 +2789,8 @@ def _compact_preflight_row(row: dict[str, Any]) -> dict[str, Any]:
 
 
 def _preflight_host(
-    root: Path,
-    host: str,
-    model: str,
-    case: dict[str, Any],
-    baseline_workspace: str,
-    baseline_git: str,
-    version: str,
+    root: Path, host: str, model: str, scopes: dict,
+    baseline_workspace: str, baseline_git: str, version: str,
 ) -> dict[str, Any]:
     if version == "unavailable":
         print(f"preflight {host}/version: UNAVAILABLE", file=sys.stderr, flush=True)
@@ -2671,25 +2820,31 @@ def _preflight_host(
         file=sys.stderr,
         flush=True,
     )
-    behavior = None
+    decision = None
     if discovery.get("status") == "pass" and discovery.get("passed") is True:
-        print(f"preflight {host}/behavior/{case['id']}: START", file=sys.stderr, flush=True)
-        behavior = run_behavior_probe(root, host, case, model, baseline_workspace, baseline_git)
-        print(
-            f"preflight {host}/behavior/{case['id']}: {behavior.get('status', 'fail').upper()}",
-            file=sys.stderr,
-            flush=True,
+        case = challenge(scopes)
+        print(f"preflight {host}/decisions: START", file=sys.stderr, flush=True)
+        row = run_behavior_probe(
+            root, host, case, model, baseline_workspace, baseline_git,
+            version=version, discoveries=(discovery,), decision_scopes=scopes,
         )
+        decision = evaluate(scopes, row)
+        if (_executable_attestation_problems(host, discovery) or _executable_attestation_problems(host, row)
+                or row.get("case_sha256") != behavior_case_digest(case)
+                or row.get("host") != host or row.get("model") != model):
+            decision.update(ok=False, status="identity-mismatch")
+        decision.update(capabilities=_observation(row.get("capabilities")),
+                        message_comparisons=row.get("message_comparisons", []),
+                        response_sha256=row.get("response_sha256"))
+        print(f"preflight {host}/decisions: {decision['status']}", file=sys.stderr, flush=True)
     return {
-        "host": host,
-        "model": model,
-        "version": version,
-        "discovery": _compact_preflight_row(discovery),
-        "behavior": _compact_preflight_row(behavior) if behavior else None,
+        "host": host, "model": model, "version": version,
+        "discovery": _compact_preflight_row(discovery), "decision": decision, "behavior": None,
     }
 
 
-def preflight(root: Path, *, host_models: dict[str, str] | None = None) -> dict[str, Any]:
+def preflight(root: Path, *, host_models: dict[str, str] | None = None,
+              parity: LaunchParity | None = None) -> dict[str, Any]:
     """Check both Hosts cheaply without creating or updating release evidence."""
     root = root.resolve()
     source_problems = inventory_problems(root)
@@ -2709,23 +2864,30 @@ def preflight(root: Path, *, host_models: dict[str, str] | None = None) -> dict[
     baseline_git = _git_state_digest(root)
     versions_before = _host_versions(hosts)
     _assert_record_baseline(root, baseline_workspace, baseline_git, "preflight-before-host-calls")
+    seed = secrets.randbits(53)
+    scopes = generate(root / "config/decision-trials.json", seed=seed)
     host_results: dict[str, dict[str, Any]] = {}
     with ThreadPoolExecutor(max_workers=len(hosts)) as executor:
         pending = {
-            executor.submit(
-                _preflight_host,
-                root,
-                host,
-                models[host],
-                case,
-                baseline_workspace,
-                baseline_git,
-                versions_before[host],
-            ): host
+            executor.submit(_preflight_host, root, host, models[host], scopes,
+                            baseline_workspace, baseline_git, versions_before[host]): host
             for host in hosts
         }
         for future in as_completed(pending):
             host_results[pending[future]] = future.result()
+        # A blind trial is an additional veto. It cannot stand in for the
+        # original positive or for any discovery or formal behavior case.
+        if all((row.get("decision") or {}).get("ok") is True for row in host_results.values()):
+            pending = {
+                executor.submit(
+                    run_behavior_probe, root, host, case, models[host], baseline_workspace, baseline_git,
+                    version=versions_before[host], discoveries=(host_results[host]["discovery"],),
+                    **({"parity": parity} if parity is not None else {}),
+                ): host for host in hosts
+            }
+            for future in as_completed(pending):
+                host = pending[future]
+                host_results[host]["behavior"] = _compact_preflight_row(future.result())
     _assert_record_baseline(root, baseline_workspace, baseline_git, "preflight-after-host-calls")
     versions_after = _host_versions(hosts)
     _assert_record_baseline(root, baseline_workspace, baseline_git, "preflight-after-version-check")
@@ -2736,6 +2898,8 @@ def preflight(root: Path, *, host_models: dict[str, str] | None = None) -> dict[
         behavior = result["behavior"]
         if discovery.get("status") != "pass" or discovery.get("passed") is not True:
             problems.append(f"preflight-discovery:{host}:{discovery.get('status', 'fail')}")
+        if (result.get("decision") or {}).get("ok") is not True:
+            problems.append(f"preflight-decision:{host}")
         if behavior is None:
             problems.append(f"preflight-behavior-not-attempted:{host}")
         elif behavior.get("status") != "pass" or behavior.get("passed") is not True:
@@ -2745,6 +2909,7 @@ def preflight(root: Path, *, host_models: dict[str, str] | None = None) -> dict[
         "checked_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
         "ok": not problems,
         "writes_receipt": False,
+        "trial_seed": seed,
         "behavior_case_id": PREFLIGHT_BEHAVIOR_CASE_ID,
         "host_execution_profiles": {
             "codex": {"reasoning_effort": CODEX_REASONING_EFFORT, "ignore_user_config": True, "json_telemetry": True},
@@ -2756,6 +2921,44 @@ def preflight(root: Path, *, host_models: dict[str, str] | None = None) -> dict[
         "hosts": [host_results[host] for host in hosts],
         "problems": sorted(set(problems)),
     }
+
+
+def record(
+    root: Path, *, host_models: dict[str, str] | None = None, recorder_identity: str = "",
+    hosts: tuple[str, ...] = ("codex", "cursor"), locations: tuple[str, ...] = ("root", "subdir"),
+    case_ids: tuple[str, ...] | None = None, existing: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    """Run the two independent phases once. A diagnostic can veto but never certify a release."""
+    if len(recorder_identity.strip()) < 3:
+        raise ValueError("a stable --recorder-identity is required for a formal receipt")
+    if (hosts != tuple(DEFAULT_MODELS) or locations != ("root", "subdir")
+            or case_ids is not None or existing is not None):
+        raise ValueError("partial receipt splicing is disabled; use a fresh complete matrix")
+    root = root.resolve()
+    baseline = (_workspace_digest(root), _git_state_digest(root))
+    parity = LaunchParity(DEFAULT_MODELS, PREFLIGHT_BEHAVIOR_CASE_ID)
+    models = {**DEFAULT_MODELS, **(host_models or {})}
+    diagnostic = preflight(root, host_models=models, parity=parity)
+    for row in diagnostic["hosts"]:
+        behavior = row.get("behavior") or {}
+        print("preflight-observation " + json.dumps({
+            "host": row["host"], "discovery": row["discovery"]["status"],
+            "decision": row.get("decision"), "trial_seed": diagnostic.get("trial_seed"),
+            "behavior": behavior.get("status"), "capabilities": _observation(behavior.get("capabilities")),
+            "external_reason_code": behavior.get("external_reason_code"),
+        }, sort_keys=True), file=sys.stderr, flush=True)
+    if diagnostic["ok"] is not True:
+        return None
+    _assert_record_baseline(root, *baseline, "between-preflight-and-record")
+    parity.begin_record()
+    try:
+        data = _record_matrix(root, host_models=models, recorder_identity=recorder_identity, parity=parity)
+        _assert_record_baseline(root, *baseline, "coordinated-capture-end")
+        if all(row["passed"] is True for row in (*data["probes"], *data["behavior_probes"])):
+            parity.assert_complete()
+        return data
+    finally:
+        print("launch-comparison " + json.dumps(parity.summary(), sort_keys=True), file=sys.stderr, flush=True)
 
 
 def _run_discovery_host(
@@ -2779,48 +2982,24 @@ def _run_discovery_host(
     return rows
 
 
-def record(
-    root: Path,
-    *,
-    hosts: tuple[str, ...] = ("codex", "cursor"),
-    locations: tuple[str, ...] = ("root", "subdir"),
-    case_ids: tuple[str, ...] | None = None,
-    existing: dict[str, Any] | None = None,
+def _record_matrix(
+    root: Path, *, parity: LaunchParity, recorder_identity: str,
     host_models: dict[str, str] | None = None,
-    recorder_identity: str = "",
 ) -> dict[str, Any]:
-    root = root.resolve()
-    if len(recorder_identity.strip()) < 3:
-        raise ValueError("a stable --recorder-identity is required for a formal receipt")
+    """Internal second phase. Only record() owns the preflight and accepts the matrix."""
+    if parity is None:
+        raise ValueError("Formal capture requires paired launches")
+    hosts = tuple(DEFAULT_MODELS)
+    locations = ("root", "subdir")
+    models = {**DEFAULT_MODELS, **(host_models or {})}
     source_problems = inventory_problems(root)
     if source_problems:
         raise ValueError("unsafe or unassessed agent inventory: " + ", ".join(source_problems))
-    models = dict(DEFAULT_MODELS)
-    if host_models:
-        models.update(host_models)
-    if any(not models.get(host) for host in hosts):
-        raise ValueError("every selected Host requires an explicit model")
     cases = load_behavior_cases(root)
-    known_case_ids = {case["id"] for case in cases}
-    requested_case_ids = set(case_ids) if case_ids else known_case_ids
-    unknown_case_ids = requested_case_ids - known_case_ids
-    if unknown_case_ids:
-        raise ValueError(f"unknown behavior case(s): {sorted(unknown_case_ids)}")
-    selected = {(host, location) for host in hosts for location in locations}
-    all_cases = {(host, location) for host in ("codex", "cursor") for location in ("root", "subdir")}
-    selected_behavior = {
-        (host, case["id"])
-        for host in hosts
-        for case in cases
-        if case["id"] in requested_case_ids
-    }
-    all_behavior = {(host, case["id"]) for host in ("codex", "cursor") for case in cases}
-    partial = selected != all_cases or selected_behavior != all_behavior
-    if partial:
-        raise ValueError("partial receipt splicing is disabled; run a full record so time, model, and evidence share one baseline")
-    # Establish the safety baseline only after structural CLI validation.  A
-    # rejected partial request must not even probe Git or a Host in a clean
-    # extracted copy.
+    all_cases = {(host, location) for host in hosts for location in locations}
+    all_behavior = {(host, case["id"]) for host in hosts for case in cases}
+    if sum(case["id"] == PREFLIGHT_BEHAVIOR_CASE_ID for case in cases) != 1:
+        raise ValueError("Require a single representative behavior case")
     versions_before = _host_versions(hosts)
     version_problems = [
         problem
@@ -2843,7 +3022,7 @@ def record(
                 _run_discovery_host,
                 root,
                 host,
-                tuple(location for location in ("root", "subdir") if (host, location) in selected),
+                locations,
                 models[host],
                 baseline_workspace,
                 baseline_git,
@@ -2867,7 +3046,6 @@ def record(
         for host in hosts
     }
     failed_discovery_hosts = {host: statuses for host, statuses in failed_discovery_hosts.items() if statuses}
-    selected_cases = [case for case in cases if case["id"] in requested_case_ids]
     runnable_hosts: list[str] = []
     for host in hosts:
         if failed_discovery_hosts:
@@ -2875,7 +3053,7 @@ def record(
             all_statuses = [status for statuses in failed_discovery_hosts.values() for status in statuses]
             skip_status = "fail" if "fail" in (own_statuses or all_statuses) else "pending-external"
             reason = f"{'host' if own_statuses else 'peer-host'}-discovery-{skip_status}"
-            for case in selected_cases:
+            for case in cases:
                 behavior_map[(host, case["id"])] = _skipped_behavior_probe(
                     host,
                     case,
@@ -2892,28 +3070,46 @@ def record(
     behavior_stop = Event()
     behavior_stop_context: dict[str, str] = {}
     behavior_stop_lock = Lock()
+    representative = [case for case in cases if case["id"] == PREFLIGHT_BEHAVIOR_CASE_ID]
+    remaining = [case for case in cases if case["id"] != PREFLIGHT_BEHAVIOR_CASE_ID]
+    # Join the fresh representative trials before either lane can advance.
+    # No preflight receipt or answer is reused by the formal run.
     with ThreadPoolExecutor(max_workers=max(1, len(runnable_hosts))) as executor:
-        pending = {
-            executor.submit(
-                _run_behavior_host,
-                root,
-                host,
-                selected_cases,
-                models[host],
-                baseline_workspace,
-                baseline_git,
-                behavior_stop,
-                behavior_stop_context,
-                behavior_stop_lock,
-            ): host
-            for host in runnable_hosts
-        }
-        for future in as_completed(pending):
-            host = pending[future]
-            for row in future.result():
-                key = (host, row["case_id"])
-                behavior_map[key] = row
-                _assert_record_baseline(root, baseline_workspace, baseline_git, f"behavior-finish:{key[0]}:{key[1]}")
+        for batch in (representative, remaining):
+            if behavior_stop.is_set():
+                for host in runnable_hosts:
+                    first = behavior_map[(host, PREFLIGHT_BEHAVIOR_CASE_ID)]
+                    status, reason = behavior_stop_context["status"], behavior_stop_context["reason"]
+                    if first.get("attempted") is True and first.get("passed") is not True:
+                        status = "pending-external" if first.get("status") == "pending-external" else "fail"
+                        reason = f"host-behavior-{status}"
+                    for row in _skip_behavior_batch(host, batch, models[host], reason=reason, status=status):
+                        behavior_map[(host, row["case_id"])] = row
+                break
+            pending = {
+                executor.submit(
+                    _run_behavior_host,
+                    root,
+                    host,
+                    batch,
+                    models[host],
+                    baseline_workspace,
+                    baseline_git,
+                    behavior_stop,
+                    behavior_stop_context,
+                    behavior_stop_lock,
+                    versions_before[host],
+                    tuple(probe_map[(host, location)] for location in locations),
+                    parity,
+                ): host
+                for host in runnable_hosts
+            }
+            for future in as_completed(pending):
+                host = pending[future]
+                for row in future.result():
+                    key = (host, row["case_id"])
+                    behavior_map[key] = row
+                    _assert_record_baseline(root, baseline_workspace, baseline_git, f"behavior-finish:{key[0]}:{key[1]}")
     if set(probe_map) != all_cases:
         raise ValueError("receipt does not contain all four host/location cases")
     if set(behavior_map) != all_behavior:
@@ -3801,12 +3997,12 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("partial receipt splicing is disabled; record must cover both Hosts and the full matrix")
         data = record(
             root,
-            hosts=(args.host,) if args.host else ("codex", "cursor"),
-            locations=(args.location,) if args.location else ("root", "subdir"),
-            case_ids=tuple(args.case_ids) if args.case_ids else None,
             host_models={"codex": args.codex_model, "cursor": args.cursor_model},
             recorder_identity=args.recorder_identity,
         )
+        if data is None:
+            print("PREFLIGHT-FAIL. No formal probes run or receipt written.", file=sys.stderr)
+            return 1
         _atomic_write_json(output, data)
         ok = all(item["passed"] for item in data["probes"]) and all(
             item["passed"] for item in data["behavior_probes"]
