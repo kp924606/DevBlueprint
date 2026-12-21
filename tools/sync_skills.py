@@ -7,7 +7,13 @@ from __future__ import annotations
 
 import argparse
 import shutil
+import sys
 from pathlib import Path
+
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from tools.agent_inventory import CURSOR_TEMPLATE_NAME
 
 
 def sync(root: Path, *, check: bool = False) -> list[str]:
@@ -18,7 +24,7 @@ def sync(root: Path, *, check: bool = False) -> list[str]:
         source_file = skill / "SKILL.md"
         if not source_file.is_file():
             continue
-        target_file = target / skill.name / "SKILL.md"
+        target_file = target / skill.name / CURSOR_TEMPLATE_NAME
         if not target_file.is_file() or target_file.read_bytes() != source_file.read_bytes():
             drift.append(skill.name)
             if not check:

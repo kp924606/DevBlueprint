@@ -150,6 +150,36 @@ def test_partial_cleanup_retries_only_the_remaining_identity():
     assert released == [FIRST, "interrupted", SECOND]
 
 
+def test_interrupted_closeout_preserves_neighbor(tmp_path):
+    directory = tmp_path / "owned"
+    directory.mkdir()
+    neighbor = tmp_path / "same-name"
+    neighbor.write_bytes(b"preserve")
+    first, second = ResourceRef("file", "same-name"), ResourceRef("file", "other")
+    for ref in (first, second):
+        (directory / ref.identity).touch()
+    scope = ResourceScope("maintainer", "resume-1", str(directory))
+
+    def observe(owned):
+        assert owned == scope
+        return Inventory(owned, tuple(ResourceRef("file", item.name) for item in directory.iterdir()), True)
+
+    def release(owned, ref):
+        assert owned == scope
+        (directory / ref.identity).unlink()
+        if ref == first:
+            raise KeyboardInterrupt()
+
+    def close():
+        return reconcile_resources(scope, [first, second], observe=observe, release=release)
+
+    with pytest.raises(KeyboardInterrupt):
+        close()
+    assert observe(scope).resources == (second,)
+    assert close() == Inventory(scope, (), True)
+    assert neighbor.read_bytes() == b"preserve"
+
+
 @pytest.mark.parametrize("failure", [ValueError("work failed"), KeyboardInterrupt()])
 def test_raised_work_reuses_the_same_closeout_path(failure):
     closed = []

@@ -747,6 +747,7 @@ def test_cursor_discovery_keeps_duplicate_names_from_both_surfaces_as_collisions
 
 
 @pytest.mark.parametrize("source", [
+    ".cursor/skills/public-spec-apply/SKILL.md.in",
     ".codex/skills/public-spec-apply/SKILL.md",
     "nested/.agents/skills/public-spec-apply/SKILL.md",
     ".agents/skills/../skills/public-spec-apply/SKILL.md",
@@ -758,19 +759,44 @@ def test_cursor_discovery_rejects_unreviewed_or_escaped_skill_sources(source):
     assert "wrong-skill-surface:public-spec-apply" in discovery_problems("cursor", ["AGENTS.md"], entries)
 
 
-@pytest.mark.parametrize("surface", [".agents", ".cursor"])
-def test_cursor_body_telemetry_accepts_only_selected_skill_on_reviewed_surfaces(surface):
+@pytest.fixture(params=[".agents", ".cursor"])
+def cursor_project(request, tmp_path):
+    """Exercise the live source and a legacy product with installed Cursor mirrors."""
+    if request.param == ".agents":
+        return ROOT, request.param
+    product = tmp_path / "legacy"
+    for name in host_smoke.SKILL_NAMES:
+        mirror = Path(".cursor") / "skills" / name / "SKILL.md"
+        body = (ROOT / mirror.with_suffix(".md.in")).read_bytes()
+        assert body == (ROOT / ".agents" / "skills" / name / "SKILL.md").read_bytes()
+        (product / mirror).parent.mkdir(parents=True)
+        (product / mirror).write_bytes(body)
+    return product, request.param
+
+
+def test_cursor_body_telemetry_accepts_only_selected_skill_on_reviewed_surfaces(cursor_project):
+    root, surface = cursor_project
     selected = {"kind": "read", "tool": "readToolCall", "status": "completed", "before_delivery": True,
-                "body_sha256": hashlib.sha256((ROOT / surface / "skills/public-spec-apply/SKILL.md").read_bytes()).hexdigest(),
+                "body_sha256": hashlib.sha256((root / surface / "skills/public-spec-apply/SKILL.md").read_bytes()).hexdigest(),
                 "path": f"<repo>/{surface}/skills/public-spec-apply/SKILL.md"}
     assert host_smoke._telemetry_problems(
-        "cursor", [selected], discovery=False, expected_skills=["public-spec-apply"]
+        "cursor", [selected], discovery=False, expected_skills=["public-spec-apply"], root=root
     ) == []
-    unselected = {"kind": "read", "path": f"<repo>/{surface}/skills/template-adoption/SKILL.md"}
+    unselected = dict(selected, path=f"<repo>/{surface}/skills/template-adoption/SKILL.md",
+                      body_sha256=hashlib.sha256((root / surface / "skills/template-adoption/SKILL.md").read_bytes()).hexdigest())
     assert host_smoke._telemetry_problems(
-        "cursor", [unselected], discovery=False, expected_skills=["public-spec-apply"]
+        "cursor", [unselected], discovery=False, expected_skills=["public-spec-apply"], root=root
     )
     assert host_smoke._telemetry_problems("cursor", [selected], discovery=True)
+
+
+def test_cursor_rejects_a_complete_read_of_an_inactive_mirror():
+    path = ".cursor/skills/public-spec-apply/SKILL.md.in"
+    read = {"kind": "read", "tool": "readToolCall", "status": "completed", "before_delivery": True,
+            "body_sha256": hashlib.sha256((ROOT / path).read_bytes()).hexdigest(), "path": f"<repo>/{path}"}
+    assert host_smoke._telemetry_problems(
+        "cursor", [read], discovery=False, expected_skills=["public-spec-apply"], root=ROOT
+    ) == [f"telemetry-tool:readToolCall:<repo>/{path}"]
 
 
 @pytest.mark.parametrize("source", [
@@ -786,16 +812,16 @@ def test_cursor_body_telemetry_rejects_unreviewed_or_escaped_skill_sources(sourc
     )
 
 
-@pytest.mark.parametrize("surface", [".agents", ".cursor"])
-def test_cursor_behavior_records_the_actual_selected_body_source(monkeypatch, surface):
+def test_cursor_behavior_records_the_actual_selected_body_source(monkeypatch, cursor_project):
+    root, surface = cursor_project
     case = next(case for case in host_smoke.load_behavior_cases(ROOT) if case["id"] == "public-spec-review-only")
     response = "Skills: public-spec-apply\n" + "\n".join(
         f"Obligation O{index}: Review the supplied facts and retain unverified scope."
         for index, _ in enumerate(case["required_obligations"], start=1)
     ) + "\nDelivery: Hand off the review with its explicit evidence limitations."
     stdout = "\n".join([
-        json.dumps(_cursor_read_event(surface, "started")),
-        json.dumps(_cursor_read_event(surface)),
+        json.dumps(_cursor_read_event(surface, "started", root)),
+        json.dumps(_cursor_read_event(surface, root=root)),
         json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": response}),
     ])
     monkeypatch.setattr(host_smoke, "_host_command", lambda *args: ("fake-cursor", ["fake-cursor"]))
@@ -804,7 +830,7 @@ def test_cursor_behavior_records_the_actual_selected_body_source(monkeypatch, su
     monkeypatch.setattr(host_smoke, "_run_host_process", lambda *args: subprocess.CompletedProcess(
         ["fake-cursor"], 0, stdout, ""
     ))
-    result = host_smoke.run_behavior_probe(ROOT, "cursor", case, "test-model")
+    result = host_smoke.run_behavior_probe(root, "cursor", case, "test-model")
     assert result["passed"], result["missing"]
     assert result["observed"]["skills_read"] == ["public-spec-apply"]
     assert result["observed"]["skill_read_paths"] == [f"<repo>/{surface}/skills/public-spec-apply/SKILL.md"]
@@ -841,7 +867,7 @@ def test_receipt_recomputes_cursor_body_proof_after_telemetry_hash_is_refreshed(
     row = next(row for row in data["behavior_probes"]
                if row["host"] == "cursor" and row["case_id"] == "public-spec-review-only")
     response, paths, events = _cursor_stream_result("\n".join(map(json.dumps, [
-        _cursor_read_event(".cursor", "started"), _cursor_read_event(".cursor"), _cursor_answer_event(),
+        _cursor_read_event(".agents", "started"), _cursor_read_event(".agents"), _cursor_answer_event(),
     ])), ROOT)
     row.update(status="pass", passed=True, attempted=True, fresh_session=True,
                response=response, response_sha256=hashlib.sha256(response.encode("utf-8")).hexdigest(),
@@ -949,21 +975,25 @@ def _cursor_answer_event():
             "result": "Skills: public-spec-apply"}
 
 
-@pytest.mark.parametrize("surface", [".agents", ".cursor"])
-def test_cursor_complete_body_lifecycle_retains_only_verified_provenance(surface):
+def test_cursor_complete_body_lifecycle_retains_only_verified_provenance(cursor_project):
+    root, surface = cursor_project
     raw = "\n".join(map(json.dumps, [
-        _cursor_read_event(surface, "started"), _cursor_read_event(surface), _cursor_answer_event(),
+        _cursor_read_event(surface, "started", root), _cursor_read_event(surface, root=root), _cursor_answer_event(),
     ]))
-    response, paths, events = _cursor_stream_result(raw, ROOT)
+    response, paths, events = _cursor_stream_result(raw, root)
     path = f"<repo>/{surface}/skills/public-spec-apply/SKILL.md"
     assert response == "Skills: public-spec-apply" and paths == [path]
     completed = next(event for event in events if event.get("status") == "completed")
     assert completed["before_delivery"] is True
-    assert completed["body_sha256"] == hashlib.sha256((ROOT / path.removeprefix("<repo>/")).read_bytes()).hexdigest()
+    assert completed["body_sha256"] == hashlib.sha256((root / path.removeprefix("<repo>/")).read_bytes()).hexdigest()
     assert not any(key in event for event in events for key in ("body", "content", "id", "call_id", "toolCallId"))
     assert host_smoke._telemetry_problems(
-        "cursor", events, discovery=False, expected_skills=["public-spec-apply"], root=ROOT,
+        "cursor", events, discovery=False, expected_skills=["public-spec-apply"], root=root,
     ) == []
+    completed["body_sha256"] = "0" * 64
+    assert host_smoke._telemetry_problems(
+        "cursor", events, discovery=False, expected_skills=["public-spec-apply"], root=root,
+    )
 
 
 def test_cursor_preheader_and_concatenated_terminal_header_remain_raw_routing_failure(tmp_path, monkeypatch):
@@ -2129,13 +2159,14 @@ def test_cursor_telemetry_is_root_bound_and_deny_by_default(tmp_path):
     assert any("shellToolCall" in problem for problem in problems)
 
 
-def test_cursor_expected_repo_skill_read_is_the_only_allowed_behavior_read():
+def test_cursor_expected_repo_skill_read_is_the_only_allowed_behavior_read(cursor_project):
+    root, surface = cursor_project
     raw = "\n".join(map(json.dumps, [
-        _cursor_read_event(".cursor", name="systematic-debugging"), _cursor_answer_event(),
+        _cursor_read_event(surface, root=root, name="systematic-debugging"), _cursor_answer_event(),
     ]))
-    _, _, events = host_smoke._cursor_stream_result(raw, ROOT)
+    _, _, events = host_smoke._cursor_stream_result(raw, root)
     assert host_smoke._telemetry_problems(
-        "cursor", events, discovery=False, expected_skills=["systematic-debugging"]
+        "cursor", events, discovery=False, expected_skills=["systematic-debugging"], root=root
     ) == []
     assert host_smoke._telemetry_problems("cursor", events, discovery=True)
 
@@ -2757,6 +2788,10 @@ def test_codex_reader_overrides_are_invocation_only_and_do_not_disclose_expected
     overrides = [command[index + 1] for index, part in enumerate(command) if part == "-c"]
     assert any("enabled_tools=[\"read_skill\"]" in item for item in overrides)
     assert any('"-I", "-B"' in item for item in overrides)
+    direct_only = [option.split("=", 1)[1] for option in overrides
+                   if option.startswith("mcp_servers.devblueprint_skill_probe.omit_tools_from=")]
+    assert len(direct_only) == 1
+    assert json.loads(direct_only[0]) == ["deferred", "code_mode"]
     assert not any(name in item for name in host_smoke.SKILL_NAMES for item in overrides)
 
 
@@ -3398,15 +3433,17 @@ def test_windows_stdlib_runner_cleans_early_parent_child_and_grandchild(
         f"m=mmap.mmap(-1,8192,tagname={tag!r}); "
         "identity={'pid':os.getpid(),'created':(c.dwHighDateTime<<32)|c.dwLowDateTime,'image':image.value}; "
     )
+    # These workers depend only on the standard library. Avoid importing
+    # site packages in each descendant during the bounded startup handshake.
     grandchild_code = identity_code + "m[4096:8192]=json.dumps(identity).encode().ljust(4096,b'\\0'); time.sleep(60)"
     child_code = (
         identity_code + "m[:4096]=json.dumps(identity).encode().ljust(4096,b'\\0'); "
-        f"subprocess.Popen([sys.executable,'-I','-B','-c',{grandchild_code!r}]); time.sleep(60)"
+        f"subprocess.Popen([sys.executable,'-I','-S','-B','-c',{grandchild_code!r}]); time.sleep(60)"
     )
     output_options = "" if timeout_expected else ",stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL"
     parent_code = (
         "import mmap,subprocess,sys,time; "
-        f"subprocess.Popen([sys.executable,'-I','-B','-c',{child_code!r}]{output_options}); "
+        f"subprocess.Popen([sys.executable,'-I','-S','-B','-c',{child_code!r}]{output_options}); "
         f"m=mmap.mmap(-1,8192,tagname={tag!r}); "
         "deadline=time.monotonic()+5\n"
         "while not m[8191] and time.monotonic()<deadline: time.sleep(.01)\n"
@@ -3414,7 +3451,7 @@ def test_windows_stdlib_runner_cleans_early_parent_child_and_grandchild(
         "print('original stderr',file=sys.stderr,flush=True)\n"
         + ("time.sleep(60)\n" if parent_waits and timeout_expected else "")
     )
-    command = [sys.executable, "-I", "-B", "-c", parent_code]
+    command = [sys.executable, "-I", "-S", "-B", "-c", parent_code]
     result = {}
     done = threading.Event()
     identity_ready = threading.Event()

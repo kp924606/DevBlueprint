@@ -11,8 +11,11 @@
 
 This standard scores each Skill independently. It does not score Cursor Rules,
 the whole release package, or a derived product. Canonical Skills live in
-`.agents/skills/` and are mechanically mirrored to `.cursor/skills/`; both
-trees are release artifacts, but only the canonical copy is edited.
+`.agents/skills/` and are mechanically mirrored to
+`.cursor/skills/<name>/SKILL.md.in`. Both trees are release artifacts.
+Edit only the canonical copy. A source checkout exposing an active Cursor
+mirror fails the inventory. Only an explicitly mirrored product installs
+a template under the discoverable name `SKILL.md`.
 
 The closed six-Skill source inventory is not an extension ban for derived
 products. Their approved owners, collision decisions and explicit inventory
@@ -71,7 +74,7 @@ For every discovered Skill:
    Cursor-mirror hashes. Receipt preserves each `(name, source path)` occurrence;
    duplicate names from dual discovery roots are a collision, never silently deduplicated.
    Codex accepts only exact canonical `.agents/skills/<name>/SKILL.md` sources;
-   Cursor accepts that source or its reviewed `.cursor/skills/<name>/SKILL.md` mirror.
+   In a mirrored product Cursor also accepts the reviewed `.cursor/skills/<name>/SKILL.md` mirror.
    Preserve the actual occurrence and body-read path rather than rewriting the surface.
 
 Record format, Cursor, Codex, mirror, and resource statuses independently.

@@ -58,7 +58,10 @@ def _receipt() -> dict:
     }
 
 
-def _passing_review(tmp_path: Path) -> tuple[Path, Path, Path, dict]:
+@pytest.fixture(scope="module")
+def review_template(tmp_path_factory):
+    """Build a pristine scaffold once. Only immutable bytes cross test boundaries."""
+    tmp_path = tmp_path_factory.mktemp("review-template")
     for directory in (".agents/skills", ".cursor/skills", ".cursor/standards"):
         shutil.copytree(ROOT / directory, tmp_path / directory)
     for source in ("docs/governance/AGENT-CONTRACT.md", "tools/audit.py"):
@@ -129,7 +132,7 @@ def _passing_review(tmp_path: Path) -> tuple[Path, Path, Path, dict]:
                 "verdict": "pass",
                 "evidence": [
                     f".agents/skills/{name}/SKILL.md",
-                    f".cursor/skills/{name}/SKILL.md",
+                    f".cursor/skills/{name}/SKILL.md.in",
                     ".cursor/standards/agent-skills-scoring-standard.md",
                     "release/evidence/host-smoke.json",
                     "release/evidence/host-smoke-independent-review.json",
@@ -168,7 +171,28 @@ def _passing_review(tmp_path: Path) -> tuple[Path, Path, Path, dict]:
     }
     review_path = evidence_root / "agent-assets-independent-review.json"
     review_path.write_text(json.dumps(review, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    return receipt_path, semantic_path, review_path, verification
+    files = tuple(
+        (path.relative_to(tmp_path), path.read_bytes())
+        for path in tmp_path.rglob("*") if path.is_file()
+    )
+    return files, json.dumps(verification["receipt"])
+
+
+@pytest.fixture
+def passing_review(tmp_path, review_template):
+    """Materialize a private tree, including canonical paths, for every mutation."""
+    files, receipt = review_template
+    for relative, data in files:
+        target = tmp_path / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+    evidence = tmp_path / "release/evidence"
+    return (
+        evidence / "host-smoke.json",
+        evidence / "host-smoke-independent-review.json",
+        evidence / "agent-assets-independent-review.json",
+        {"ok": True, "receipt": json.loads(receipt), "asset_root": tmp_path},
+    )
 
 
 def test_asset_review_scaffold_is_bound_but_cannot_self_pass(tmp_path):
@@ -205,8 +229,8 @@ def test_asset_review_scaffold_is_bound_but_cannot_self_pass(tmp_path):
             assert row["reviewed_runtime_cases"][host]["negative"]
 
 
-def test_complete_independent_asset_review_is_accepted_and_tamper_is_rejected(tmp_path):
-    receipt_path, semantic_path, review_path, verification = _passing_review(tmp_path)
+def test_complete_independent_asset_review_is_accepted_and_tamper_is_rejected(passing_review):
+    receipt_path, semantic_path, review_path, verification = passing_review
     assert audit_module.agent_asset_review_problems(
         verification["asset_root"],
         receipt_path,
@@ -234,8 +258,8 @@ def test_complete_independent_asset_review_is_accepted_and_tamper_is_rejected(tm
     "malformation",
     ["review-array", "semantic-array", "rule-inventory-null", "skill-name-array"],
 )
-def test_asset_review_rejects_parseable_wrong_json_shape(tmp_path, malformation):
-    receipt_path, semantic_path, review_path, verification = _passing_review(tmp_path)
+def test_asset_review_rejects_parseable_wrong_json_shape(passing_review, malformation):
+    receipt_path, semantic_path, review_path, verification = passing_review
     review = json.loads(review_path.read_text(encoding="utf-8"))
     if malformation == "review-array":
         review = []
@@ -256,8 +280,8 @@ def test_asset_review_rejects_parseable_wrong_json_shape(tmp_path, malformation)
 
 @pytest.mark.parametrize("scope", ["rule", "skill"])
 @pytest.mark.parametrize("extra", ["../../outside-evidence.md", {"not": "a path"}])
-def test_asset_review_rejects_unsafe_overall_evidence(tmp_path, scope, extra):
-    receipt_path, semantic_path, review_path, verification = _passing_review(tmp_path)
+def test_asset_review_rejects_unsafe_overall_evidence(passing_review, scope, extra):
+    receipt_path, semantic_path, review_path, verification = passing_review
     review = json.loads(review_path.read_text(encoding="utf-8"))
     evidence = (
         review["rule_inventory"]["evidence"]
@@ -277,8 +301,8 @@ def test_asset_review_rejects_unsafe_overall_evidence(tmp_path, scope, extra):
 
 
 @pytest.mark.parametrize("field", ["reviewer_identity", "reviewer_independence_basis", "reviewer_tool_or_model"])
-def test_asset_review_rejects_non_string_reviewer_provenance(tmp_path, field):
-    receipt_path, semantic_path, review_path, verification = _passing_review(tmp_path)
+def test_asset_review_rejects_non_string_reviewer_provenance(passing_review, field):
+    receipt_path, semantic_path, review_path, verification = passing_review
     review = json.loads(review_path.read_text(encoding="utf-8"))
     review[field] = ["string coercion must not count as provenance"]
     review_path.write_text(json.dumps(review), encoding="utf-8")
@@ -303,8 +327,8 @@ def _set_skill_scores(row, purpose=99, quality=99, runtime=99):
 
 
 @pytest.mark.parametrize("scores", [(99, 99, 99), (99, 100, 99), (100, 99, 100)])
-def test_excellent_asset_review_accepts_consistent_99_scores(tmp_path, scores):
-    receipt_path, semantic_path, review_path, verification = _passing_review(tmp_path)
+def test_excellent_asset_review_accepts_consistent_99_scores(passing_review, scores):
+    receipt_path, semantic_path, review_path, verification = passing_review
     data = json.loads(review_path.read_text(encoding="utf-8"))
     for row in data["skills"]:
         _set_skill_scores(row, *scores)
@@ -323,8 +347,8 @@ def test_excellent_asset_review_accepts_consistent_99_scores(tmp_path, scores):
     "invalid_kind",
     ["missing-dimension", "extra-dimension", "not-mapping", "bool", "float", "string", "negative", "above-cap", "wrong-sum"],
 )
-def test_asset_review_rejects_malformed_dimension_scores(tmp_path, face, invalid_kind):
-    receipt_path, semantic_path, review_path, verification = _passing_review(tmp_path)
+def test_asset_review_rejects_malformed_dimension_scores(passing_review, face, invalid_kind):
+    receipt_path, semantic_path, review_path, verification = passing_review
     data = json.loads(review_path.read_text(encoding="utf-8"))
     row = data["skills"][0]
     _set_skill_scores(row)
@@ -354,8 +378,8 @@ def test_asset_review_rejects_malformed_dimension_scores(tmp_path, face, invalid
 
 @pytest.mark.parametrize("field", ["purpose_score", "quality_score", "runtime_score", "session_score", "desk_score"])
 @pytest.mark.parametrize("value", [True, 99.0, "99", 100])
-def test_asset_review_rejects_invalid_or_inconsistent_totals(tmp_path, field, value):
-    receipt_path, semantic_path, review_path, verification = _passing_review(tmp_path)
+def test_asset_review_rejects_invalid_or_inconsistent_totals(passing_review, field, value):
+    receipt_path, semantic_path, review_path, verification = passing_review
     data = json.loads(review_path.read_text(encoding="utf-8"))
     row = data["skills"][0]
     _set_skill_scores(row)
@@ -367,8 +391,8 @@ def test_asset_review_rejects_invalid_or_inconsistent_totals(tmp_path, field, va
 
 
 @pytest.mark.parametrize("scores", [(98, 100, 100), (100, 98, 100), (100, 100, 98), (98, 98, 98)])
-def test_asset_review_rejects_any_face_below_excellence(tmp_path, scores):
-    receipt_path, semantic_path, review_path, verification = _passing_review(tmp_path)
+def test_asset_review_rejects_any_face_below_excellence(passing_review, scores):
+    receipt_path, semantic_path, review_path, verification = passing_review
     data = json.loads(review_path.read_text(encoding="utf-8"))
     row = data["skills"][0]
     _set_skill_scores(row, *scores)
@@ -378,8 +402,8 @@ def test_asset_review_rejects_any_face_below_excellence(tmp_path, scores):
     )
 
 
-def test_asset_review_accepts_optional_desk_total_with_standard_rounding(tmp_path):
-    receipt_path, semantic_path, review_path, verification = _passing_review(tmp_path)
+def test_asset_review_accepts_optional_desk_total_with_standard_rounding(passing_review):
+    receipt_path, semantic_path, review_path, verification = passing_review
     data = json.loads(review_path.read_text(encoding="utf-8"))
     row = data["skills"][0]
     _set_skill_scores(row, 99, 100, 99)
@@ -392,8 +416,8 @@ def test_asset_review_accepts_optional_desk_total_with_standard_rounding(tmp_pat
     ) == []
 
 
-def test_asset_review_requires_later_timestamp_and_accepts_chinese_rationales(tmp_path):
-    receipt_path, semantic_path, review_path, verification = _passing_review(tmp_path)
+def test_asset_review_requires_later_timestamp_and_accepts_chinese_rationales(passing_review):
+    receipt_path, semantic_path, review_path, verification = passing_review
     data = json.loads(review_path.read_text(encoding="utf-8"))
     for row in data["skills"]:
         row["semantic_rationale"] = (
@@ -427,8 +451,8 @@ def test_asset_review_requires_later_timestamp_and_accepts_chinese_rationales(tm
 
 
 @pytest.mark.parametrize("mutation", ["schema2", "missing-reviews", "extra-face", "missing-dimension", "extra-dimension", "non-object", "empty-rationale", "missing-evidence", "extra-field"])
-def test_asset_review_requires_complete_per_dimension_judgments(tmp_path, mutation):
-    receipt_path, semantic_path, review_path, verification = _passing_review(tmp_path)
+def test_asset_review_requires_complete_per_dimension_judgments(passing_review, mutation):
+    receipt_path, semantic_path, review_path, verification = passing_review
     data = json.loads(review_path.read_text(encoding="utf-8"))
     row = data["skills"][0]
     dimensions = row["subscore_reviews"]["purpose"]
@@ -467,8 +491,8 @@ def test_asset_review_requires_complete_per_dimension_judgments(tmp_path, mutati
     [".agents/skills/impact-analysis-before-change/SKILL.md", ".agents/skills/impact-analysis-before-change/SKILL.md"],
     [True, ".cursor/standards/agent-skills-scoring-standard.md"],
 ])
-def test_asset_review_rejects_unrelated_or_noncanonical_dimension_evidence(tmp_path, invalid_evidence):
-    receipt_path, semantic_path, review_path, verification = _passing_review(tmp_path)
+def test_asset_review_rejects_unrelated_or_noncanonical_dimension_evidence(passing_review, invalid_evidence):
+    receipt_path, semantic_path, review_path, verification = passing_review
     data = json.loads(review_path.read_text(encoding="utf-8"))
     row = data["skills"][0]
     row["subscore_reviews"]["purpose"]["outcome_value"]["evidence"] = invalid_evidence
@@ -479,8 +503,8 @@ def test_asset_review_rejects_unrelated_or_noncanonical_dimension_evidence(tmp_p
     assert any(problem.endswith(":outcome_value:evidence") for problem in problems)
 
 
-def test_runtime_dimension_judgment_requires_receipt_and_semantic_sources(tmp_path):
-    receipt_path, semantic_path, review_path, verification = _passing_review(tmp_path)
+def test_runtime_dimension_judgment_requires_receipt_and_semantic_sources(passing_review):
+    receipt_path, semantic_path, review_path, verification = passing_review
     data = json.loads(review_path.read_text(encoding="utf-8"))
     judgment = data["skills"][0]["subscore_reviews"]["runtime"]["procedure_compliance"]
     judgment["evidence"] = judgment["evidence"][:2]
@@ -491,24 +515,44 @@ def test_runtime_dimension_judgment_requires_receipt_and_semantic_sources(tmp_pa
     assert any(problem.endswith(":procedure_compliance:evidence") for problem in problems)
 
 
-@pytest.mark.parametrize("source_kind", ["receipt", "semantic"])
-def test_asset_review_rejects_noncanonical_authenticated_source_aliases(tmp_path, source_kind):
-    receipt_path, semantic_path, review_path, verification = _passing_review(tmp_path)
-    original = receipt_path if source_kind == "receipt" else semantic_path
+@pytest.mark.parametrize("source_kind", ["receipt", "semantic", "asset"])
+def test_asset_review_rejects_noncanonical_authenticated_source_aliases(tmp_path, passing_review, source_kind):
+    receipt_path, semantic_path, review_path, verification = passing_review
+    original = {"receipt": receipt_path, "semantic": semantic_path, "asset": review_path}[source_kind]
     alias = tmp_path / original.name
     shutil.copyfile(original, alias)
     problems = audit_module.agent_asset_review_problems(
         verification["asset_root"],
         alias if source_kind == "receipt" else receipt_path,
-        review_path,
+        alias if source_kind == "asset" else review_path,
         alias if source_kind == "semantic" else semantic_path,
         receipt_verification=verification,
     )
     assert problems == ["asset-review-noncanonical-sources"]
 
 
-def test_dimension_evidence_rejects_symlink_escape_without_platform_skip(tmp_path, monkeypatch):
-    receipt_path, semantic_path, review_path, verification = _passing_review(tmp_path)
+def test_asset_review_rejects_hardlinked_review(tmp_path, passing_review):
+    receipt_path, semantic_path, review_path, verification = passing_review
+    (tmp_path / "alias.json").hardlink_to(review_path)
+    assert audit_module.agent_asset_review_problems(
+        tmp_path, receipt_path, review_path, semantic_path, receipt_verification=verification,
+    ) == ["asset-review-unsafe-source"]
+
+
+def test_asset_review_rejects_alias_even_when_it_resolves_to_canonical_review(tmp_path, passing_review, monkeypatch):
+    receipt_path, semantic_path, review_path, verification = passing_review
+    alias = tmp_path / "alias.json"
+    shutil.copyfile(review_path, alias)
+    resolve = Path.resolve
+    monkeypatch.setattr(Path, "resolve", lambda path, *args, **kwargs:
+        review_path if path == alias else resolve(path, *args, **kwargs))
+    assert audit_module.agent_asset_review_problems(
+        tmp_path, receipt_path, alias, semantic_path, receipt_verification=verification,
+    ) == ["asset-review-noncanonical-sources"]
+
+
+def test_dimension_evidence_rejects_symlink_escape_without_platform_skip(tmp_path, passing_review, monkeypatch):
+    receipt_path, semantic_path, review_path, verification = passing_review
     source = tmp_path / ".cursor/standards/agent-skills-scoring-standard.md"
     actual_resolve = Path.resolve
     outside = tmp_path.parent / "outside-standard.md"
@@ -523,9 +567,69 @@ def test_dimension_evidence_rejects_symlink_escape_without_platform_skip(tmp_pat
     assert any(problem.endswith(":unsafe-source") for problem in problems)
 
 
+@pytest.mark.parametrize("change", ["content", "identity", "alias"])
+@pytest.mark.parametrize("target", ["standard", "review"])
+def test_review_rejects_evidence_changed_during_validation(tmp_path, passing_review, monkeypatch, change, target):
+    receipt_path, semantic_path, review_path, verification = passing_review
+    source = review_path if target == "review" else tmp_path / ".cursor/standards/agent-skills-scoring-standard.md"
+    original = source.read_bytes()
+    normalize = audit_module._normalized_asset_rationale
+    resolve = Path.resolve
+    changed = False
+
+    def mutate_after_evidence_checks(rationale):
+        nonlocal changed
+        if not changed:
+            changed = True
+            if change == "identity":
+                replacement = tmp_path / "same-content.md"
+                replacement.write_bytes(original)
+                replacement.replace(source)
+            elif change == "content":
+                source.write_bytes(original + b"\ndrift")
+            else:
+                monkeypatch.setattr(Path, "resolve", lambda p, *args, **kw:
+                    tmp_path.parent / "outside.md" if p == source else resolve(p, *args, **kw))
+        return normalize(rationale)
+
+    monkeypatch.setattr(audit_module, "_normalized_asset_rationale", mutate_after_evidence_checks)
+    problems = audit_module.agent_asset_review_problems(
+        tmp_path, receipt_path, review_path, semantic_path, receipt_verification=verification,
+    )
+    assert changed
+    assert "asset-review-evidence-drift" in problems
+
+
+@pytest.mark.parametrize("replaced", [
+    None, "host-smoke.json", "host-spec-snapshot.json",
+    "host-smoke-independent-review.json", "agent-assets-independent-review.json",
+])
+def test_outer_audit_rechecks_receipt_set_after_runtime_checks(tmp_path, passing_review, monkeypatch, replaced):
+    evidence = tmp_path / "release/evidence"
+    (evidence / "host-spec-snapshot.json").write_bytes(b"{}")
+    runtime_checks = audit_module._release_runtime_checks
+
+    def check_and_replace(root, lock_ok):
+        result = runtime_checks(root, lock_ok)
+        if replaced:
+            source = evidence / replaced
+            replacement = tmp_path / "same-content.json"
+            replacement.write_bytes(source.read_bytes())
+            replacement.replace(source)
+        return result
+
+    monkeypatch.setattr(audit_module, "_release_runtime_checks", check_and_replace)
+    report = audit_module.audit(tmp_path)
+    assert ("release-evidence-drift" in report["critical_failures"]) == bool(replaced)
+    assert ("release-evidence-stable" in report["release_blockers"]) == bool(replaced)
+    if replaced:
+        assert report["release_eligible"] is False
+        assert report["score"] == 0
+
+
 @pytest.mark.parametrize("level", ["skill", "dimension"])
-def test_asset_review_rejects_templates_with_only_asset_and_dimension_names_changed(tmp_path, level):
-    receipt_path, semantic_path, review_path, verification = _passing_review(tmp_path)
+def test_asset_review_rejects_templates_with_only_asset_and_dimension_names_changed(passing_review, level):
+    receipt_path, semantic_path, review_path, verification = passing_review
     data = json.loads(review_path.read_text(encoding="utf-8"))
     for row in data["skills"]:
         if level == "skill":

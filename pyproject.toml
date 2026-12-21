@@ -5,7 +5,7 @@ description = "Reusable Cursor and Codex governance base without blocking hooks"
 requires-python = ">=3.11"
 
 [project.optional-dependencies]
-dev = ["pytest>=8,<9"]
+dev = ["pytest>=8,<9", "pytest-xdist>=3.8,<4"]
 
 [tool.pytest.ini_options]
 addopts = "-ra"

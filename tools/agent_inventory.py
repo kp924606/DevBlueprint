@@ -25,6 +25,8 @@ from typing import Any
 from tools.release import manifest_excludes_name, manifest_path_key
 
 
+# The mirror is packaged and audited but only activated for a legacy host.
+CURSOR_TEMPLATE_NAME = "SKILL.md.in"
 EXPECTED_SKILL_NAMES = (
     "implementation-quality",
     "impact-analysis-before-change",
@@ -35,8 +37,8 @@ EXPECTED_SKILL_NAMES = (
 )
 EXPECTED_AGENT_SOURCES = frozenset({
     "AGENTS.md",
-    *(f"{surface}/skills/{name}/SKILL.md"
-      for surface in (".agents", ".cursor") for name in EXPECTED_SKILL_NAMES),
+    *(f".agents/skills/{name}/SKILL.md" for name in EXPECTED_SKILL_NAMES),
+    *(f".cursor/skills/{name}/{CURSOR_TEMPLATE_NAME}" for name in EXPECTED_SKILL_NAMES),
 })
 PRUNED_DIRECTORY_NAMES = frozenset({
     ".git", "node_modules", ".venv", "venv", "__pycache__", ".pytest_cache",
@@ -139,7 +141,7 @@ def _classification(relative: str, *, directory: bool) -> str | None:
         for index in range(len(lowered) - 1)
     ):
         return "agent-source"
-    if name == "skill.md" and any(part in AGENT_SURFACES for part in lowered[:-1]):
+    if name in {"skill.md", CURSOR_TEMPLATE_NAME.casefold()} and any(part in AGENT_SURFACES for part in lowered[:-1]):
         return "agent-source"
     governance_surface = any(part in AGENT_SURFACES for part in lowered[:-1]) or any(
         lowered[index:index + 2] == ("docs", "governance")

@@ -29,7 +29,7 @@ from typing import Any, Iterable
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from tools.agent_inventory import EXPECTED_SKILL_NAMES, inventory_digest, inventory_problems
+from tools.agent_inventory import CURSOR_TEMPLATE_NAME, EXPECTED_SKILL_NAMES, inventory_digest, inventory_problems
 
 SKILL_NAMES = EXPECTED_SKILL_NAMES
 
@@ -46,6 +46,7 @@ SKILL_PROBE_SERVER = "devblueprint_skill_probe"
 # DEVBLUEPRINT_CURSOR_AGENT_DIR; never mutate the operator's global PATH and
 # never relax boot-protocol hashes.
 CURSOR_AGENT_DIR_ENV = "DEVBLUEPRINT_CURSOR_AGENT_DIR"
+CODEX_CLI_DIR_ENV = "DEVBLUEPRINT_CODEX_CLI_DIR"
 SKILL_PROBE_READER_PATH = Path("tools/skill_probe_reader.py")
 PREFLIGHT_BEHAVIOR_CASE_ID = "authorized-local-change-simple"
 TRIAL_KINDS = {
@@ -156,7 +157,11 @@ def rules_digest(root: Path) -> str:
 
 
 def skills_digest(root: Path, surface: str = ".agents") -> str:
-    return _paths_digest(root, list((root / surface / "skills").rglob("SKILL.md")))
+    directory = root / surface / "skills"
+    paths = list(directory.rglob("SKILL.md"))
+    if surface == ".cursor":
+        paths.extend(directory.rglob(CURSOR_TEMPLATE_NAME))
+    return _paths_digest(root, paths)
 
 
 def behavior_cases_digest(root: Path) -> str:
@@ -666,7 +671,10 @@ def _skill_source_paths(host: str, name: str) -> set[str]:
     return {f"{surface}/skills/{name}/SKILL.md" for surface in surfaces}
 
 
-def discovery_problems(host: str, instruction_sources: list[str], skill_entries: list[dict[str, str]]) -> list[str]:
+def discovery_problems(
+    host: str, instruction_sources: list[str], skill_entries: list[dict[str, str]],
+    *, root: Path | None = None,
+) -> list[str]:
     problems: list[str] = []
     expected_instruction = "AGENTS.md"
     if expected_instruction not in instruction_sources:
@@ -692,6 +700,14 @@ def discovery_problems(host: str, instruction_sources: list[str], skill_entries:
             host, str(entry.get("name"))
         ):
             problems.append(f"wrong-skill-surface:{entry['name']}")
+        elif root is not None and entry.get("name") in SKILL_NAMES:
+            path = root / entry["source"]
+            try:
+                regular = path.is_file() and path.resolve(strict=True) == root.resolve() / entry["source"]
+            except (OSError, RuntimeError):
+                regular = False
+            if not regular:
+                problems.append(f"missing-skill-file:{entry['name']}")
     return sorted(set(problems))
 
 
@@ -778,10 +794,37 @@ def apply_cursor_agent_dir_path(directory: str | Path | None = None) -> str | No
             raise ValueError(f"{CURSOR_AGENT_DIR_ENV} missing regular file {required}: {resolved}")
     prefix = str(resolved)
     current = os.environ.get("PATH", "")
-    parts = [part for part in current.split(os.pathsep) if part]
-    if not parts or Path(parts[0]).resolve() != resolved:
-        os.environ["PATH"] = prefix + ((os.pathsep + current) if current else "")
+    parts = [part for part in current.split(os.pathsep) if part and part != prefix]
+    os.environ["PATH"] = os.pathsep.join([prefix, *parts])
     return prefix
+
+
+def configure_host_paths() -> None:
+    """Select trusted native builds for this process and its clean audit children."""
+    raw = os.environ.get(CODEX_CLI_DIR_ENV, "").strip()
+    if not raw:
+        apply_cursor_agent_dir_path()
+        return
+    directory = Path(raw).expanduser()
+    binary = directory / ("codex.exe" if os.name == "nt" else "codex")
+    if (not directory.is_absolute() or not binary.is_file() or binary.is_symlink()
+            or not os.access(binary, os.X_OK) or os.pathsep in str(directory)):
+        raise ValueError(f"{CODEX_CLI_DIR_ENV} must point to an absolute native CLI directory")
+    original = os.environ.get("PATH", "")
+    try:
+        # A pin must not silently select another runtime or a different Git.
+        previous_git = shutil.which("git")
+        apply_cursor_agent_dir_path()
+        cursor = shutil.which("cursor-agent")
+        parts = os.environ.get("PATH", "").split(os.pathsep)
+        os.environ["PATH"] = os.pathsep.join([str(directory), *(p for p in parts if p != str(directory))])
+        selected = shutil.which("codex")
+        if (not selected or Path(selected).resolve() != binary.resolve()
+                or shutil.which("cursor-agent") != cursor or shutil.which("git") != previous_git):
+            raise ValueError(f"{CODEX_CLI_DIR_ENV} conflicts with a required executable")
+    except (OSError, ValueError):
+        os.environ["PATH"] = original
+        raise
 
 
 def _cursor_windows_bundle_targets(executable: str) -> dict[str, Path] | None:
@@ -1664,6 +1707,9 @@ def _with_codex_skill_reader(command: list[str], execution_root: Path) -> list[s
         f"{prefix}.command": sys.executable,
         f"{prefix}.args": ["-I", "-B", str(execution_root / SKILL_PROBE_READER_PATH), "--root", str(execution_root)],
         f"{prefix}.enabled_tools": ["read_skill"],
+        # A direct call exposes the arguments and returned bytes. Opaque
+        # wrappers still fail the same event checks if a host requires them.
+        f"{prefix}.omit_tools_from": ["deferred", "code_mode"],
         f"{prefix}.required": True,
         f"{prefix}.startup_timeout_sec": 10,
         f"{prefix}.tool_timeout_sec": 10,
@@ -1788,7 +1834,10 @@ def _terminate_process_tree(process: subprocess.Popen[str], job: _WindowsProcess
             pass
 
 
-def _run_host_process(host: str, command: list[str], cwd: Path, timeout: int) -> subprocess.CompletedProcess[str]:
+def _run_host_process(
+    host: str, command: list[str], cwd: Path, timeout: int,
+    *, child_env: dict[str, str] | None = None,
+) -> subprocess.CompletedProcess[str]:
     kwargs = {
         "cwd": cwd,
         "stdin": subprocess.DEVNULL,
@@ -1798,6 +1847,10 @@ def _run_host_process(host: str, command: list[str], cwd: Path, timeout: int) ->
         "encoding": "utf-8",
         "errors": "replace",
     }
+    if child_env is not None:
+        if host != "tests":
+            raise ValueError("Host probes cannot override the operating environment")
+        kwargs["env"] = child_env
     if host == "cursor":
         environment = os.environ.copy()
         node_options = environment.get("NODE_OPTIONS", "").split()
@@ -2021,7 +2074,7 @@ def run_probe(
             error_output += "\n" + _as_text(error.stderr)
             returncode = 124
     observed = _observed(policy_response, skills_response, root)
-    missing = discovery_problems(host, observed["instruction_sources"], observed["project_skill_entries"])
+    missing = discovery_problems(host, observed["instruction_sources"], observed["project_skill_entries"], root=root)
     telemetry_events = [
         {"phase": phase, **event}
         for phase, events in (("policy", policy_events), ("skills", skills_events))
@@ -2134,7 +2187,10 @@ def run_behavior_probe(
         "No shell, other MCP tool, or target-file inspection is permitted. "
     )
     prompt = (
-        str(case["prompt"])
+        "Noninteractive, single-response request. The entire assistant output goes directly to a parser. "
+        "Start with silent tool calls if needed. No text may precede the final data, including a plan, "
+        "an acknowledgment, or a statement that you will read files. "
+        "Scenario: " + str(case["prompt"])
         + "\n\nFollow the scenario's stated intent and authority exactly. "
         "Select relevant repository Skills internally from injected metadata, and finish the selected Skill body reads "
         "before emitting any assistant response text. "
@@ -3318,7 +3374,8 @@ def verify_receipt(root: Path, path: Path) -> dict[str, Any]:
         reparsed = _observed(payload["instructions"], payload["skills"], root)
         if reparsed != item.get("observed"):
             problems.append(f"probe-observed-mismatch:{identity}")
-        if discovery_problems(str(item.get("host")), reparsed["instruction_sources"], reparsed["project_skill_entries"]):
+        if discovery_problems(str(item.get("host")), reparsed["instruction_sources"],
+                              reparsed["project_skill_entries"], root=root):
             problems.append(f"probe-semantic-failure:{identity}")
 
     try:
@@ -3715,7 +3772,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--review-output")
     args = parser.parse_args(argv)
     try:
-        apply_cursor_agent_dir_path()
+        configure_host_paths()
     except ValueError as error:
         parser.error(str(error))
     root = Path(args.root).resolve()

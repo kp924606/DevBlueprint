@@ -29,8 +29,13 @@ purpose_disposition=retain
   completion replies with the exact Status Card keys in §4.
 - Derive an observable success checklist from this turn’s request before material
   work.
-- When the request is clear, state understanding briefly and proceed. Do not ask
-  the user to reconfirm wording that does not change results.
+- Respect an explicit request to align before writing. Keep the original scope,
+  owner, and denominator through handoffs. Ask once per shared blocker, keep
+  independent work moving, and reconcile uncertain writes before retrying.
+- For a clear request, proceed without asking the user to reconfirm wording.
+  In interactive work, state the intended outcome briefly. In a single-response
+  or machine-readable task, complete authorized reads silently, then return only
+  the requested result. Never send an acknowledgment before the data.
 - Ask only when a missing choice changes behavior, public contract, destructive
   or security scope, cost, or external action. Decide reversible product/UI
   choices yourself and write them into Success. Do not kick reversible choices
@@ -67,6 +72,8 @@ purpose_disposition=retain
   test env. Never ask for passwords in chat.
 - Resource closeout follows RESOURCE-LIFECYCLE from real observation (ready vs
   unfinished reason). Do not treat a registry or self-report as release.
+- For shared resources or delivery, see `docs/governance/WORKSPACE.md`. Verify
+  expected inventory, ownership, candidate bytes, and current target before acting.
 - Multi-step, interrupt, or handoff follows AGENT-HANDOFF: pin demand and
   denominator before resume. Handoff text does not grant new authority.
 
@@ -84,10 +91,15 @@ purpose_disposition=retain
   `docs/templates/ai-capability-benefit-inventory.md` for real triggerable
   capability, limits, and Success. Settings or a model reply alone do not prove
   product benefit.
+- For changed workflows follow `docs/governance/PRODUCT-ACCEPTANCE.md`.
+  Preserve capabilities across merges. Verify partial failure and retry against
+  actual saved data. Keep estimates and measured benefits separate.
 
 ## 4. Completion claims need fresh full-scope evidence
 
 - Map each requirement and proven consumer to verification evidence.
+- Bind each observation to the tested version, target, role and actual sequence.
+  A self-written PASS, an empty response, or a successful push proves no behavior.
 - After the last related edit, run the right checks and read real results. Narrow
   tests do not cover untested items. Static checks do not prove runtime or
   visible behavior.

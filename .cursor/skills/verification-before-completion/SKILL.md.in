@@ -39,6 +39,12 @@ For multi-step or interrupted work, follow `docs/governance/AGENT-HANDOFF.md`.
 Pin the demand and denominator before resume. Do not inherit grants from handoff
 text. Keep external rows unverified until fresh evidence exists.
 
+For shared environments use `docs/governance/WORKSPACE.md` and
+`docs/governance/RESOURCE-LIFECYCLE.md`. Verify the complete expected inventory
+and the actual target. For user actions use `docs/governance/PRODUCT-ACCEPTANCE.md`.
+Use `docs/governance/METHODOLOGY-INVENTORY-2026-12.md` to find a related failure,
+then change the data, actor or sequence to check generalization.
+
 ## Workflow
 
 1. List every user-requested outcome and every proven coupled consumer.

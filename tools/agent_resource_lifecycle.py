@@ -2,7 +2,7 @@
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Literal
 
 ResourceState = Literal["released", "active", "retained", "unknown"]
@@ -61,7 +61,7 @@ def _disposition(resource: ResourceObservation, rule: Mapping[str, object], now:
     until = resource.retain_until
     if until is None or not _aware(until) or not _nonblank(resource.successor) or not _nonblank(resource.retain_reason):
         return False, "retention_incomplete", "verify_and_release"
-    if until <= now:
+    if until.astimezone(UTC) <= now.astimezone(UTC):
         return False, "retention_expired", "verify_and_release"
     kinds = rule.get("retained_kinds")
     if not rule["allow_retained"] or (isinstance(kinds, list) and resource.kind not in kinds):
@@ -74,8 +74,14 @@ def closeout_report(
     phase: str,
     resources: Iterable[ResourceObservation],
     now: datetime,
+    *,
+    expected: Iterable[tuple[str, str]] | None = None,
 ) -> dict[str, object]:
-    """Describe blockers without invoking an adapter or granting authority."""
+    """Compare observations with an independently established inventory for one scope.
+
+    Omitting expected leaves closeout unverified. An empty inventory means the
+    caller has confirmed there were no resources to account for.
+    """
     validate_policy(policy)
     phases = policy["phases"]
     if not isinstance(phases, Mapping) or phase not in phases:
@@ -83,6 +89,14 @@ def closeout_report(
     if not _aware(now):
         raise ValueError("resource lifecycle evaluation requires a time with a UTC offset")
     rule = phases[phase]
+    inventory: set[tuple[str, str]] = set()
+    if expected is not None:
+        if isinstance(expected, (str, bytes, Mapping)):
+            raise ValueError("expected must be a collection of resource pairs")
+        for key in expected:
+            if not isinstance(key, tuple) or len(key) != 2 or not all(map(_nonblank, key)) or key in inventory:
+                raise ValueError("expected resources require unique kind and identity pairs")
+            inventory.add(key)
     listed = set()
     rows = []
     for resource in resources:
@@ -93,6 +107,8 @@ def closeout_report(
             raise ValueError("duplicate resource observation")
         listed.add(key)
         ready, reason, action = _disposition(resource, rule, now)
+        if expected is not None and key not in inventory:
+            ready, reason, action = False, "unexpected_resource", "verify_inventory"
         rows.append({
             "kind": resource.kind,
             "resource_id": resource.resource_id,
@@ -103,5 +119,14 @@ def closeout_report(
             "successor": resource.successor,
             "retain_until": resource.retain_until.isoformat() if _aware(resource.retain_until) else None,
             "retain_reason": resource.retain_reason,
+        })
+    if expected is None:
+        return {"phase": phase, "ready": False, "resources": rows,
+                "reason": "inventory_unverified", "next_action": "verify_inventory"}
+    for kind, resource_id in sorted(inventory - listed):
+        rows.append({
+            "kind": kind, "resource_id": resource_id, "state": "unknown", "ready": False,
+            "reason": "missing_observation", "next_action": "verify_inventory",
+            "successor": None, "retain_until": None, "retain_reason": None,
         })
     return {"phase": phase, "ready": all(row["ready"] for row in rows), "resources": rows}

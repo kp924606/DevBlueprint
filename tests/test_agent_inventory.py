@@ -12,7 +12,7 @@ def _base(root: Path) -> Path:
     (root / "AGENTS.md").write_text("root contract", encoding="utf-8")
     for surface in (".agents", ".cursor"):
         for name in EXPECTED_SKILL_NAMES:
-            path = root / surface / "skills" / name / "SKILL.md"
+            path = root / surface / "skills" / name / ("SKILL.md.in" if surface == ".cursor" else "SKILL.md")
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(f"skill {name}", encoding="utf-8")
     manifest = root / "release/manifest.json"
@@ -47,6 +47,7 @@ def test_expected_inventory_is_clean_and_digest_binds_allowed_bytes(tmp_path):
     "CLAUDE.md", "src/deep/CLAUDE.md",
     ".cursorrules", "src/.cursorrules", ".cursor/rules/nested/test.mdc",
     "src/.cursor/rules/nested/test.mdc",
+    ".cursor/skills/implementation-quality/SKILL.md", ".cursor/skills/orphan/SKILL.md.in",
     ".agents/skills/orphan/SKILL.md", ".cursor/skills/orphan/SKILL.md",
     ".agents/skills/implementation-quality/references/SKILL.md",
     "src/deep/.agents/skills/implementation-quality/SKILL.md",

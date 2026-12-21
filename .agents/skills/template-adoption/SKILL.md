@@ -51,8 +51,10 @@ activate this Skill.
    is a base-release boundary, not a product-extension prohibition. Human-led
    re-scoring assesses the resulting inventory rather than silently deleting
    product-owned assets to satisfy the source audit.
-2. Install the focused skills for both `.agents/skills` and
-   `.cursor/skills`; verify parity.
+2. Install one active copy per Skill in `.agents/skills`. Use
+   `--skill-layout mirrored` only if a legacy host needs `.cursor/skills`.
+   Verify parity and check that each host discovers each name exactly once
+   from the project root and a subdirectory.
 3. Copy public specs as references, then classify each applicable item as
    `adopted`, human-approved project `overridden`, `not-applicable` with a
    reason, or `unresolved`; instantiate only the resulting project-specific
@@ -72,7 +74,7 @@ Keep source release assurance separate from destination adoption acceptance:
   do not describe the base as verified; identify that assurance as unverified
   while independent authorized destination planning can continue.
 - **Destination:** run its original build, test, deploy, and product acceptance
-  checks as applicable, then verify the merged agent contract, Skill mirrors,
+  checks as applicable, then verify the merged agent contract, Skill discovery and any mirrors,
   collision/applicability decisions, instantiated requirements, L1 contracts,
   and traceability. Do not require the source's pytest suite or closed-inventory
   audit as product acceptance. A green governance check never compensates for

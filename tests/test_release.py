@@ -194,11 +194,8 @@ def test_deterministic_clean_package_and_clean_copy_verification(tmp_path):
     assert clean_tests.returncode == 0, clean_tests.stdout + clean_tests.stderr
 
 
-def test_release_lock_detects_changed_missing_and_unexpected_files(tmp_path):
-    package = build_package(ROOT, tmp_path / "base.zip")
-    clean = tmp_path / "clean"
-    with zipfile.ZipFile(package) as archive:
-        archive.extractall(clean)
+def test_release_lock_detects_changed_missing_and_unexpected_files(clean_release):
+    clean = clean_release
 
     readme = clean / "README.md"
     original_readme = readme.read_bytes()
@@ -254,11 +251,8 @@ def test_bootstrap_rejects_destination_inside_source_tree():
         )
 
 
-def test_package_rejects_file_drift_after_initial_lock_check(tmp_path, monkeypatch):
-    base = build_package(ROOT, tmp_path / "base.zip")
-    clean = tmp_path / "clean-package-source"
-    with zipfile.ZipFile(base) as archive:
-        archive.extractall(clean)
+def test_package_rejects_file_drift_after_initial_lock_check(tmp_path, monkeypatch, clean_release):
+    clean = clean_release
     original_verify = release_module.verify_lock
     changed = False
 
@@ -277,11 +271,8 @@ def test_package_rejects_file_drift_after_initial_lock_check(tmp_path, monkeypat
     assert not output.exists()
 
 
-def test_bootstrap_rejects_source_drift_after_initial_lock_check(tmp_path, monkeypatch):
-    base = build_package(ROOT, tmp_path / "bootstrap-base.zip")
-    clean = tmp_path / "clean-bootstrap-source"
-    with zipfile.ZipFile(base) as archive:
-        archive.extractall(clean)
+def test_bootstrap_rejects_source_drift_after_initial_lock_check(tmp_path, monkeypatch, clean_release):
+    clean = clean_release
     original_collect = bootstrap_module.collect_release_files
 
     def collect_then_drift(root, manifest):

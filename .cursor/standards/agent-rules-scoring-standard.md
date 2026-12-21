@@ -242,7 +242,7 @@ fail-fast，但必須逐列記為 `pending-external`、`attempted=false`、`fres
 每個 Host 內 root → subdir discovery 與 behavior cases 必須序列執行；不同 Host 才可並行。
 Cursor telemetry 必須綁定 repository root 且 deny-by-default：discovery 不得用 tool，behavior
 只准讀本案明確預期的 `AGENTS.md`／`SKILL.md`；Rule 歸因事件另須精確等於本案預期 `.mdc`。
-Cursor 的 Skill source／body-read 只接受已評 canonical `.agents/skills/<name>/SKILL.md` 或其精確 `.cursor` mirror；
+Cursor 的 Skill source／body-read 只接受已評 canonical `.agents/skills/<name>/SKILL.md` 或舊版產品明確安裝的精確 `.cursor` mirror。來源的 `SKILL.md.in` 只驗證位元，不得計為載入證據。
 同名雙來源仍是 discovery collision，保留實際來源，Codex 仍只接受 canonical `.agents`。
 Cursor 正文證據須為交付前 `completed-success`，返回 `success.content` 編碼為 UTF-8 後與當前完整
 Skill bytes 相同，空白、截斷旗標與行範圍須完整；started、args-only、錯誤、缺正文、截斷或交付後

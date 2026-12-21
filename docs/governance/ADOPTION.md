@@ -64,7 +64,7 @@ python tools/audit.py --root .
 unverified，不阻止獨立且已授權的目標盤點與規劃。來源自測與分數都不能取代目標產品行為驗收。
 
 目標產品依原 owner 執行既有 build、test、lint、E2E、部署與產品驗收，並驗證合併後的 agent contract、
-雙 Host Skill mirrors、碰撞／適用性決策、身分化需求、L1 與追溯關聯。不要要求目標通過來源 pytest
+雙 Host 每項 Skill 僅載入一次、舊工具所需鏡像與來源一致、碰撞／適用性決策、身分化需求、L1 與追溯關聯。不要要求目標通過來源 pytest
 或原來源版本、封閉 inventory 的 audit；採用治理成功與產品持續可用各自需要證據。
 
 若產品保留 release 工具，由產品 owner 定義自己的 manifest／版本、`.project-profile.json` 的

@@ -25,7 +25,8 @@ PURPOSE_FIELDS = {
 def test_cursor_and_codex_skill_mirrors_match():
     for name in NAMES:
         codex = ROOT / ".agents" / "skills" / name / "SKILL.md"
-        cursor = ROOT / ".cursor" / "skills" / name / "SKILL.md"
+        cursor = ROOT / ".cursor" / "skills" / name / "SKILL.md.in"
+        assert not cursor.with_name("SKILL.md").exists()
         assert codex.is_file(), name
         assert cursor.is_file(), name
         assert codex.read_bytes() == cursor.read_bytes(), name

@@ -3,7 +3,7 @@
 ```text
 AGENTS.md                         Codex durable contract
 .agents/skills/                  Codex project skills (canonical)
-.cursor/skills/                  Cursor mirrors, verified byte-for-byte
+.cursor/skills/                  Dormant Cursor templates (SKILL.md.in), byte-identical to canonical Skills
 .codex/config.toml               Hooks explicitly disabled
 docs/public-spec/                Cross-project product specification set
 docs/templates/l1/               Project-level contract skeletons

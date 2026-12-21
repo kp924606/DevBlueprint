@@ -4,7 +4,7 @@
 
 <h1 align="center">DevBlueprint</h1>
 
-<p align="center"><strong>A project template for teams building with Cursor and Codex.</strong></p>
+<p align="center"><strong>A project template for teams working with coding agents.</strong></p>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-0057b8?style=flat&amp;labelColor=334155" alt="License: MIT"></a>
@@ -13,13 +13,13 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/kp924606/DevBlueprint/releases/tag/v1.7.0-rc.4"><img src="https://img.shields.io/badge/Release-v1.7.0--rc.4-075985?style=flat&amp;labelColor=334155" alt="Release: v1.7.0-rc.4 (prerelease)"></a>
+  <a href="https://github.com/kp924606/DevBlueprint/releases"><img src="https://img.shields.io/badge/Source-v1.7.0-075985?style=flat&amp;labelColor=334155" alt="Source version 1.7.0"></a>
   <a href="#quick-start"><img src="https://img.shields.io/badge/OS-Windows%20%2B%20POSIX-176451?style=flat&amp;labelColor=334155" alt="Platforms: Windows and POSIX"></a>
   <a href="release/README.md"><img src="https://img.shields.io/badge/Archive-ZIP%20%2B%20SHA256-445276?style=flat&amp;labelColor=334155" alt="Release archive: ZIP and SHA-256 checksum"></a>
 </p>
 
 Start with shared agent instructions, six task-specific Skills, and reusable
-workflows for requirements, architecture, coding, and QA. Give both tools the
+workflows for requirements, architecture, coding, and QA. Give agents the
 same expectations for who owns a change, which parts of the product it affects,
 and which checks prove it works. Keep your team's existing stack and build tools.
 
@@ -48,8 +48,12 @@ python -B tools/release.py verify
 
 ### Start a new project
 
+For hosts that discover `.agents/skills`, use one shared copy. If a host
+requires `.cursor/skills`, opt in with `--skill-layout mirrored` and check
+that each host discovers each Skill exactly once.
+
 ```sh
-python -B tools/bootstrap.py --destination ../example-app --project-id example-app --project-name ExampleApp --display-name "Example App"
+python -B tools/bootstrap.py --destination ../example-app --project-id example-app --project-name ExampleApp --display-name "Example App" --skill-layout shared
 ```
 
 Choose a destination that does not exist yet. Bootstrap creates the project
@@ -64,6 +68,28 @@ Start with the [template adoption Skill](.agents/skills/template-adoption/SKILL.
 Compare the template with your existing agent instructions, specs, and test
 commands. Merge the relevant pieces and verify the result with your project's
 build and acceptance tests.
+
+For an earlier DevBlueprint installation, [compare both versions with your
+local changes](docs/governance/UPGRADE.md) before copying files.
+
+## Use the methods with any host
+
+Start with [one observed task](docs/governance/PORTABLE-AGENTS.md).
+The Python modules are optional. They use the standard library, run only
+when called and do not install hooks or grant permissions.
+
+| When you need to | Use |
+| --- | --- |
+| Resume work, handle blockers or assess an incomplete delivery | [Task handoff](docs/governance/AGENT-HANDOFF.md) |
+| Reserve capacity, check a candidate or clean up after a crash | [Shared work](docs/governance/WORKSPACE.md) and [resource lifecycle](docs/governance/RESOURCE-LIFECYCLE.md) |
+| Merge screens, retry a failed step or measure an AI feature | [Product acceptance](docs/governance/PRODUCT-ACCEPTANCE.md) |
+| Turn a recurring failure into a regression test | [Regression guide](docs/governance/METHODOLOGY-INVENTORY-2026-12.md) |
+
+Run the portable examples and tests with Python 3.11+, Git and pytest 8.
+
+```sh
+python -B -m pytest -q tests/test_delivery.py tests/test_integrated_methods.py tests/test_product_acceptance.py tests/test_workspace.py tests/test_agent_resource_lifecycle.py tests/test_resource_closeout.py
+```
 
 ## Roles, Skills, and handoff
 
@@ -82,8 +108,9 @@ Codex and Cursor can share one task while keeping the implementation and its
 verification traceable.
 
 [AGENTS.md](AGENTS.md) defines the shared rules, including work boundaries and
-completion evidence. Both [Cursor](.cursor/skills/) and [Codex](.agents/skills/)
-have the same six Skills.
+completion evidence. Cursor and Codex share [six active Skills](.agents/skills/).
+The [compatibility templates](.cursor/skills/) have identical bytes. They
+become active copies only when installing for an older host.
 
 | Task | Skill |
 | --- | --- |
@@ -111,17 +138,27 @@ checkout.
 $env:DEVBLUEPRINT_CURSOR_AGENT_DIR = "C:/path/to/installed-cursor-agent-build"
 $env:PYTHONDONTWRITEBYTECODE = "1"
 python -B tools/evidence_sidecar.py materialize --sidecar "C:/path/to/release-evidence" --root .
-python -m pip install "pytest>=8,<9"
+python -m pip install "pytest>=8,<9" "pytest-xdist>=3.8,<4"
 python tools/release.py verify
 # Optional when diagnosing a regression in this checkout.
 python -m pytest -q
 python -B tools/audit.py --root . --json
 ```
 
-The formal audit runs the regression suite from a clean copy of the release
-ZIP. Keep Host runtimes, package output, and evidence outside the checkout you
+The formal audit runs every test from a clean copy of the release ZIP.
+With pytest-xdist it uses up to three workers by default. Use
+`DEVBLUEPRINT_TEST_WORKERS` to select 1–4 workers within the available
+CPU count. One worker runs serially. An explicit parallel request needs
+pytest-xdist. The **entire run** has a single 180-second limit. Crashed
+workers, skipped tests and failures prevent release.
+
+Keep Host runtimes, package output, and evidence outside the checkout you
 commit from. See the [packaging guide](release/README.md) and
 [scoring criteria](docs/governance/SCORING.md).
+
+A prerelease is a candidate for evaluation. Its checksum proves what you
+downloaded. Formal host certification requires the independent receipts
+above. Recheck your host and product after a model or configuration change.
 
 ## License
 

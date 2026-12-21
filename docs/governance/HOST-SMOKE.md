@@ -24,8 +24,13 @@ boot-protocol hash、放寬 attestation、執行 staged promotion，也不要改
 $env:DEVBLUEPRINT_CURSOR_AGENT_DIR = "<cursor-agent-build-dir>"
 $env:PYTHONDONTWRITEBYTECODE = "1"
 
-# 先完成程式與文件變更、重建 release lock，再凍結本次驗收提交。
-# 以下命令均在同一提交的隔離驗收副本執行。
+# 預設使用 PATH 上的原生 Codex。指定其他已確認版本時才設定下行，只影響驗收程序。
+# $env:DEVBLUEPRINT_CODEX_CLI_DIR = "<absolute-directory-containing-the-native-codex-binary>"
+
+# 先完成程式與文件變更並重建 release lock。在隔離副本固定驗收樹與 Git 狀態。
+# 若要求驗收後才能提交，先在原主線的全新複本套用已審查的完整差異。
+# 核對 git write-tree、release.py verify --git 與來源一致，提交後必須再比對。
+# 以下命令均在同一隔離驗收副本執行，四份證據不得加入 Git。
 python tools/release.py verify
 
 # 1. 代表性唯讀檢查；不建立或更新 receipt
@@ -59,6 +64,19 @@ python tools/audit.py --root . --json
 `agent-assets-independent-review.json` 這些 canonical 路徑；可用相對或精確的絕對路徑。
 非 canonical output、檔案或父目錄 symlink／junction alias 均拒絕，不能因解析後同名就改向另一個目標。
 
+## 選擇可核對的主機
+
+先驗證來源、供應商簽章及發行包完整性，保留整套安裝，不得從產品目錄選取執行檔。
+每次驗收明確選擇主機，模型與版本變動後重驗。只使用會傳回完整工具名稱、參數、
+結果及先後次序的設定。若新工具只有 `tool_call` 或 `exec` 名稱，即使另有完整讀檔
+紀錄也要拒絕。不可刪除事件、把未知操作歸類為讀取，或悄悄換用其他版本。
+確認捕獲的版本與預期相同，並在相同設定下完成 verify 和 audit。
+手動執行 pytest 時，讓相同的原生執行檔也位於該程序 PATH 前端。
+
+單一輸出工作先讀取資料再輸出，互動工作仍可依需求回報進度。若工具在載入前
+自行發出訊息，保留原始失敗紀錄，檢查實際傳遞方式，不得只截取最後一段文字。
+更換發行工具的測試不能證明其他版本通過。
+
 ## 執行 profile 與 Hooks 邊界
 
 Codex 使用 `--ephemeral --sandbox read-only --disable hooks --ignore-user-config --ignore-rules --json`，
@@ -71,6 +89,10 @@ Codex 0.162.0-alpha.17.2 會將一般 `unified_exec=false` 請求正規化為啟
 其他 utility／collaboration／MCP-resource 工具仍可能註冊，沒有宣稱整個 Host toolset 只剩 MCP。
 Codex discovery 不允許任何工具事件，只測原生注入的 contract／Skill metadata；behavior
 臨時提供 single-purpose stdio MCP `read_skill(name)`，且既有 telemetry 仍拒絕其他工具調用。
+依 [Codex 的 MCP 設定](https://learn.chatgpt.com/docs/config-file/config-reference)，
+只對本次讀取工具設定 `omit_tools_from=["deferred","code_mode"]`，讓主機直接呈現具名呼叫。
+不改模型或管理者的工具限制。若主機不支援、仍只記錄 `exec` 或還有額外呼叫，
+前置驗收必須失敗。保留來源、傳入名稱、正文、雜湊、狀態及先後順序檢查。
 Reader capability 對全部六個 canonical 名稱開放，不按 expected Skills 縮小 enum 或注入期望正文；
 模型先根據原生 metadata 與情境判斷 relevance，再讀取所選 Skill。設定只透過該次 CLI invocation
 傳入，不執行 `codex mcp add`、不改 user/project config、不成為常駐治理服務。
@@ -225,7 +247,10 @@ verify 開始時重新由 PATH 解析並比對，同一次 verify 的各列共�
 baseline 的任何必要命令失敗、非 repository、非 JSON event、未知／重複終端事件都採 fail-closed。
 
 First-party inventory 是唯讀、手動的 repository 掃描，本版精確允許 13 個來源：root `AGENTS.md`、
-六份 `.agents/skills/<name>/SKILL.md` 與六份 `.cursor` mirrors。未打包的 first-party 子目錄也掃描，
+六份 `.agents/skills/<name>/SKILL.md` 與六份 `.cursor/skills/<name>/SKILL.md.in`。
+兩套內容逐位元比對，來源專案有任何啟用中的 Cursor 副本就拒絕。只有明確選用
+`--skill-layout mirrored` 的產品才會把副本安裝成 `SKILL.md`。無論在哪一種配置，
+不能將範本讀取冒充真實載入，也不能將同名的兩筆來源合併為一筆。未打包的 first-party 子目錄也掃描，
 因此 root／nested `CLAUDE.md`、nested `AGENTS.md`／`AGENTS.override.md`、legacy `.cursorrules`／`.cursor/rules/**/*.mdc`、
 Agent surfaces 下 orphan／nested `SKILL.md` 都不能逃過資產評估。Nested project Hooks、`.governance`／
 `.agent-output` 與 Agent／docs-governance surfaces 的 ledger/task-state/prompt log 都拒絕，

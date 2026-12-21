@@ -4,21 +4,78 @@ from __future__ import annotations
 
 import argparse
 import json
+import ntpath
 import os
 import re
 import tempfile
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 if __package__ in (None, ""):
     import sys
 
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from tools.agent_inventory import CURSOR_TEMPLATE_NAME
 from tools.profile import validate_profile
-from tools.release import collect_release_files, load_manifest, read_locked_release_file, verify_lock
+from tools.release import (
+    _validated_manifest_path, collect_release_files, load_manifest, read_locked_release_file, verify_lock,
+)
 
 
 PROJECT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+DEFAULT_SKILL_LAYOUT = "shared"
+SKILL_LAYOUTS = (DEFAULT_SKILL_LAYOUT, "mirrored")
+
+
+def validate_install_path(name: str) -> None:
+    """Validate even the absent suffix of a path before consulting either tree."""
+    if _validated_manifest_path(name, "release file") != name or name == ".":
+        raise ValueError(f"Invalid release path: {name}")
+    for part in name.split("/"):
+        reserved = ntpath.isreserved(part) if hasattr(ntpath, "isreserved") else PureWindowsPath(part).is_reserved()
+        if part.endswith((".", " ")) or part.lower() == ".git" or reserved:
+            raise ValueError(f"Reserved path component in {name}")
+
+
+def installation_sources(files: dict[str, str], layout: str) -> dict[str, str | None]:
+    """Accept only verified pairs for an installation or an incoming update."""
+    return _project_sources(files, layout, historical=False)
+
+
+def previous_installation_sources(files: dict[str, str], layout: str) -> dict[str, str | None]:
+    """Read legacy installed paths for comparison only. Preserve each original digest."""
+    return _project_sources(files, layout, historical=True)
+
+
+def _project_sources(files: dict[str, str], layout: str, *, historical: bool) -> dict[str, str | None]:
+    if layout not in SKILL_LAYOUTS:
+        raise ValueError("Unknown skill layout")
+    sources: dict[str, str | None] = {}
+    seen = set()
+    for raw, digest in files.items():
+        validate_install_path(raw)
+        target = raw
+        source: str | None = raw
+        if raw.casefold().startswith(".cursor/skills/"):
+            parts = raw.split("/")
+            if (len(parts) != 4 or parts[:2] != [".cursor", "skills"]
+                    or parts[-1] not in {"SKILL.md", CURSOR_TEMPLATE_NAME}):
+                raise ValueError(f"Invalid skill mirror: {raw}")
+            target = f".cursor/skills/{parts[2]}/SKILL.md"
+            canonical = files.get(f".agents/skills/{parts[2]}/SKILL.md")
+            # A previous release can contain independently locked, divergent
+            # active copies. Compare each against its own base. A dormant
+            # template always requires byte parity, even in an older lock.
+            legacy = historical and parts[-1] == "SKILL.md"
+            if canonical is None or (canonical != digest and not legacy):
+                raise ValueError(f"Unmatched skill mirror: {raw}")
+            if layout == "shared":
+                source = None
+        if target.casefold() in seen:
+            raise ValueError(f"Colliding installation path: {target}")
+        seen.add(target.casefold())
+        sources[target] = source
+    return sources
 
 
 def _replace_project_tokens(text: str, project_id: str, project_name: str, display_name: str) -> str:
@@ -111,6 +168,7 @@ def bootstrap(
     project_id: str,
     project_name: str,
     display_name: str,
+    skill_layout: str = DEFAULT_SKILL_LAYOUT,
 ) -> Path:
     raw_destination = destination
     _reject_existing_destination(raw_destination)
@@ -133,16 +191,24 @@ def bootstrap(
     source_lock = source / manifest["lock_path"]
     lock_bytes = source_lock.read_bytes()
     expected_files = json.loads(lock_bytes.decode("utf-8")).get("files", {})
+    sources = installation_sources(expected_files, skill_layout)
+    targets = {raw: name for name, raw in sources.items() if raw is not None}
     with tempfile.TemporaryDirectory(prefix=".devblueprint-bootstrap-", dir=destination.parent) as raw_stage:
         stage = Path(raw_stage) / destination.name
         stage.mkdir()
         for source_file in collect_release_files(source, manifest):
-            relative = source_file.relative_to(source)
-            target = stage / relative
+            relative = source_file.relative_to(source).as_posix()
+            if relative not in expected_files:
+                raise ValueError(f"Unexpected release file: {relative}")
+            if relative not in targets:
+                continue
+            target = stage / targets.pop(relative)
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(
-                read_locked_release_file(source_file, relative.as_posix(), expected_files)
+                read_locked_release_file(source_file, relative, expected_files)
             )
+        if targets:
+            raise ValueError(f"Missing release files during bootstrap: {sorted(targets)}")
 
         base_lock = stage / "release" / "base-lock.json"
         base_lock.parent.mkdir(parents=True, exist_ok=True)
@@ -217,6 +283,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--project-id", required=True)
     parser.add_argument("--project-name", required=True)
     parser.add_argument("--display-name", required=True)
+    parser.add_argument("--skill-layout", choices=SKILL_LAYOUTS, default=DEFAULT_SKILL_LAYOUT)
     args = parser.parse_args(argv)
     result = bootstrap(
         Path(args.source),
@@ -224,6 +291,7 @@ def main(argv: list[str] | None = None) -> int:
         project_id=args.project_id,
         project_name=args.project_name,
         display_name=args.display_name,
+        skill_layout=args.skill_layout,
     )
     print(f"Derived project created: {result}")
     return 0

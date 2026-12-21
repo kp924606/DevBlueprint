@@ -7,6 +7,7 @@ import fnmatch
 import hashlib
 import json
 import os
+import subprocess
 import tempfile
 import tomllib
 import zipfile
@@ -177,6 +178,55 @@ def build_lock(root: Path) -> dict[str, Any]:
     }
 
 
+def _git(root: Path, *args: str) -> bytes:
+    """Do not inherit another checkout's index from a surrounding Git command."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    return subprocess.check_output(["git", "-C", str(root), *args], env=env)
+
+
+def _check_line_endings(root: Path, files: dict[str, str]) -> None:
+    if not (root / ".git").exists():
+        return
+    listing = _git(root, "ls-files", "-z", "--eol", "--cached", "--others", "--exclude-standard")
+    for record in listing.decode("utf-8").split("\0"):
+        info, _, path = record.partition("\t")
+        if path not in files:
+            continue
+        fields = info.split()
+        for ending in ("lf", "crlf"):
+            if f"eol={ending}" in fields and fields[1] in {"w/lf", "w/crlf", "w/mixed"}:
+                if fields[1] != f"w/{ending}":
+                    raise ValueError(f"Git line ending mismatch for {path}, expected {ending}")
+
+
+def verify_index(root: Path) -> list[str]:
+    """Compare the complete package with staged Git blobs, including the lock."""
+    root = root.resolve()
+    manifest = load_manifest(root)
+    files = {p.relative_to(root).as_posix(): p for p in collect_release_files(root, manifest)}
+    files[manifest["lock_path"]] = root / manifest["lock_path"]
+    changes = set(files)
+    listing = _git(root, "ls-files", "--stage", "-z").decode("utf-8")
+    for record in listing.rstrip("\0").split("\0"):
+        if not record:
+            continue
+        info, path = record.split("\t", 1)
+        mode, oid, stage = info.split()
+        if path not in files:
+            included = any(path == item or path.startswith(item + "/") for item in manifest["include"])
+            if included and not _is_excluded(path, manifest):
+                changes.add(path)
+            continue
+        if stage != "0" or mode not in {"100644", "100755"}:
+            continue
+        data = files[path].read_bytes()
+        header = f"blob {len(data)}\0".encode("ascii")
+        algorithm = {40: "sha1", 64: "sha256"}[len(oid)]
+        if hashlib.new(algorithm, header + data, usedforsecurity=False).hexdigest() == oid:
+            changes.discard(path)
+    return sorted(changes)
+
+
 def write_lock(root: Path) -> Path:
     root = root.resolve()
     manifest = load_manifest(root)
@@ -186,6 +236,7 @@ def write_lock(root: Path) -> Path:
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     previous_bytes = lock_path.read_bytes() if lock_path.is_file() else None
     first = build_lock(root)
+    _check_line_endings(root, first["files"])
     second = build_lock(root)
     if first != second:
         raise ValueError("release source changed while building lock; old lock preserved")
@@ -320,8 +371,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--root", default=".")
     parser.add_argument("--output")
     parser.add_argument("--overwrite", action="store_true")
+    parser.add_argument("--git", action="store_true", help="also compare release bytes with Git's index")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
+    if args.git and args.action != "verify":
+        parser.error("--git is only valid with verify")
     root = Path(args.root).resolve()
     if args.action == "lock":
         path = write_lock(root)
@@ -334,6 +388,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Release package written: {path}")
         return 0
     report = verify_lock(root)
+    if args.git:
+        report["index_drift"] = verify_index(root)
+        report["ok"] = report["ok"] and not report["index_drift"]
     print(json.dumps(report, ensure_ascii=False, indent=2) if args.json else f"Release lock: {'PASS' if report['ok'] else 'FAIL'} ({report})")
     return 0 if report["ok"] else 1
 

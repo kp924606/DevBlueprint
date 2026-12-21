@@ -1,5 +1,24 @@
 # 發行完整性與乾淨套件
 
+## Check the bytes that Git will publish
+
+1. Finish source edits and synchronize contracts and Skills. Run
+   `python -B tools/release.py lock` from a clean, trusted checkout.
+   Correct any line endings that disagree with Git attributes before locking.
+2. Stage only reviewed paths including the lock. Run
+   `python -B tools/release.py verify --git`. This compares the working
+   files, the lock and the actual staged blob identities. A normal Git diff
+   can hide line ending changes. An archive without Git uses plain `verify`.
+3. Review the staged diff. Recheck the committed tree in a fresh checkout.
+   Build the ZIP there. Extract and verify it, initialize a project and test
+   a customized upgrade before publishing. Stop if a required result changes.
+4. Pin the tag to the reviewed commit. Compare the remote branch and tag
+   with that commit. Download the asset and checksum, verify the archive,
+   then compare every member with the reviewed source. Publish a new version
+   for corrections. Keep previous releases available for rollback.
+
+## 發行與驗證
+
 本目錄的 manifest／hash lock 只保護可重用基底的發行內容，不是工作流程閘門，
 不會由 Hook 自動執行，也不證明未來代理會話或衍生產品行為正確。
 

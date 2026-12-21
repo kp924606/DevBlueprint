@@ -20,24 +20,26 @@ from typing import Any
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from tools import clean_suite
 from tools.host_smoke import (
+    BEHAVIOR_CASES_PATH,
     SEMANTIC_REVIEW_PATH,
     SKILL_NAMES,
     _atomic_write_json,
     _canonical_evidence_path,
     _has_substantive_rationale,
     _sha256_bytes,
-    apply_cursor_agent_dir_path,
+    configure_host_paths,
     contract_digest,
     load_behavior_cases,
     skills_digest,
     rules_digest,
     verify_receipt,
 )
-from tools.agent_inventory import inventory_problems
+from tools.agent_inventory import CURSOR_TEMPLATE_NAME, inventory_problems
 from tools.policy import run_adversarial_cases
 from tools.bootstrap import bootstrap
-from tools.evidence_sidecar import materialize_evidence
+from tools.evidence_sidecar import CANONICAL_EVIDENCE_FILES, materialize_evidence
 from tools.release import build_package, sha256_file, verify_lock
 from tools.sync_contracts import sync as sync_contracts
 
@@ -141,8 +143,7 @@ def _release_disposition(
     return eligible, blockers, status
 
 
-def _reviewed_runtime_cases(root: Path, name: str) -> dict[str, dict[str, list[str]]]:
-    cases = load_behavior_cases(root)
+def _reviewed_runtime_cases(cases: list[dict[str, Any]], name: str) -> dict[str, dict[str, list[str]]]:
     positive = sorted(case["id"] for case in cases if name in case.get("expected_skills", []))
     negative = sorted(case["id"] for case in cases if name in case.get("forbidden_skills", []))
     if not positive or not negative:
@@ -166,18 +167,19 @@ def _asset_host_discovery_status(receipt: dict[str, Any], host: str) -> str:
 
 
 def _asset_review_skill_rows(root: Path, receipt: dict[str, Any]) -> list[dict[str, Any]]:
+    cases = load_behavior_cases(root)
     return [
         {
             "name": name,
             "canonical_sha256": _file_sha256(root / ".agents" / "skills" / name / "SKILL.md"),
-            "cursor_mirror_sha256": _file_sha256(root / ".cursor" / "skills" / name / "SKILL.md"),
+            "cursor_mirror_sha256": _file_sha256(root / ".cursor" / "skills" / name / CURSOR_TEMPLATE_NAME),
             "mirror_status": "byte-identical",
             "resource_status": "not-applicable-no-linked-resources",
             "host_discovery_status": {
                 "codex": _asset_host_discovery_status(receipt, "codex"),
                 "cursor": _asset_host_discovery_status(receipt, "cursor"),
             },
-            "reviewed_runtime_cases": _reviewed_runtime_cases(root, name),
+            "reviewed_runtime_cases": _reviewed_runtime_cases(cases, name),
             "purpose_subscores": {key: None for key in SKILL_PURPOSE_SUBSCORES},
             "purpose_score": None,
             "quality_subscores": {key: None for key in SKILL_QUALITY_SUBSCORES},
@@ -247,7 +249,40 @@ def _normalized_asset_rationale(rationale: str) -> str:
     return re.sub(r"\W+", " ", normalized).strip()
 
 
-def _asset_overall_evidence_valid(root: Path, evidence: Any, required: set[str]) -> bool:
+class _ReviewSources:
+    """Bind each distinct file at first use and again before returning one verdict."""
+
+    def __init__(self, root: Path):
+        self.root = root
+        self.initial: dict[str, tuple | None] = {}
+
+    def _snapshot(self, source: str) -> tuple | None:
+        candidate = self.root / source
+        try:
+            if candidate.relative_to(self.root).as_posix() != source:
+                return None
+            path = candidate.resolve(strict=True)
+            if path != candidate or not path.is_relative_to(self.root) or not path.is_file():
+                return None
+            with path.open("rb") as stream:
+                info = os.fstat(stream.fileno())
+                if source in CANONICAL_EVIDENCE_FILES and info.st_nlink != 1:
+                    return None
+                digest = hashlib.file_digest(stream, "sha256").digest()
+            return path, info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, digest
+        except (OSError, RuntimeError, ValueError):
+            return None
+
+    def valid(self, source: str) -> bool:
+        if source not in self.initial:
+            self.initial[source] = self._snapshot(source)
+        return self.initial[source] is not None
+
+    def unchanged(self) -> bool:
+        return all(initial == self._snapshot(source) for source, initial in self.initial.items())
+
+
+def _asset_overall_evidence_valid(sources: _ReviewSources, evidence: Any, required: set[str]) -> bool:
     if (
         not isinstance(evidence, list)
         or any(not isinstance(source, str) or not source.strip() for source in evidence)
@@ -255,20 +290,10 @@ def _asset_overall_evidence_valid(root: Path, evidence: Any, required: set[str])
         or not required.issubset(set(evidence))
     ):
         return False
-    for source in evidence:
-        candidate = root / source
-        try:
-            if candidate.relative_to(root).as_posix() != source:
-                return False
-            resolved = candidate.resolve(strict=True)
-            if resolved != candidate or not resolved.is_relative_to(root) or not resolved.is_file():
-                return False
-        except (OSError, RuntimeError, ValueError):
-            return False
-    return True
+    return all(sources.valid(source) for source in evidence)
 
 
-def _asset_subscore_review_problems(root: Path, name: str, row: dict[str, Any]) -> list[str]:
+def _asset_subscore_review_problems(sources: _ReviewSources, name: str, row: dict[str, Any]) -> list[str]:
     label = f"asset-review-skill:{name}:subscore-review"
     faces = {
         "purpose": SKILL_PURPOSE_SUBSCORES,
@@ -314,14 +339,8 @@ def _asset_subscore_review_problems(root: Path, name: str, row: dict[str, Any]) 
             ):
                 problems.append(f"{item_label}:evidence")
                 continue
-            for source in evidence:
-                candidate = root / source
-                try:
-                    resolved = candidate.resolve(strict=True)
-                    if resolved != candidate or not resolved.is_relative_to(root) or not resolved.is_file():
-                        problems.append(f"{item_label}:unsafe-source")
-                except (OSError, RuntimeError, ValueError):
-                    problems.append(f"{item_label}:unsafe-source")
+            if not all(sources.valid(source) for source in evidence):
+                problems.append(f"{item_label}:unsafe-source")
     return problems
 
 
@@ -391,9 +410,10 @@ def agent_asset_review_problems(
 ) -> list[str]:
     """Verify the independent final Rule/Skill re-score against current bytes and E4 evidence."""
     root = root.resolve()
-    receipt_path = (receipt_path or root / "release/evidence/host-smoke.json").resolve()
-    review_path = (review_path or root / ASSET_REVIEW_PATH).resolve()
-    semantic_review_path = (semantic_review_path or root / SEMANTIC_REVIEW_PATH).resolve()
+    # Preserve the caller's spelling until the canonical-path check has rejected aliases.
+    receipt_path = (receipt_path or root / "release/evidence/host-smoke.json").absolute()
+    review_path = (review_path or root / ASSET_REVIEW_PATH).absolute()
+    semantic_review_path = (semantic_review_path or root / SEMANTIC_REVIEW_PATH).absolute()
     verification = receipt_verification or verify_receipt(root, receipt_path)
     if not verification.get("ok"):
         return ["asset-review-receipt-not-pass"]
@@ -402,10 +422,16 @@ def agent_asset_review_problems(
     if not semantic_review_path.is_file():
         return ["missing-independent-semantic-review-for-assets"]
     if (
-        receipt_path != root / "release/evidence/host-smoke.json"
-        or semantic_review_path != root / SEMANTIC_REVIEW_PATH
+        receipt_path.as_posix() != (root / "release/evidence/host-smoke.json").as_posix()
+        or semantic_review_path.as_posix() != (root / SEMANTIC_REVIEW_PATH).as_posix()
+        or review_path.as_posix() != (root / ASSET_REVIEW_PATH).as_posix()
     ):
         return ["asset-review-noncanonical-sources"]
+    sources = _ReviewSources(root)
+    if not all(sources.valid(path.as_posix()) for path in (
+        BEHAVIOR_CASES_PATH, SEMANTIC_REVIEW_PATH, ASSET_REVIEW_PATH, receipt_path.relative_to(root),
+    )):
+        return ["asset-review-unsafe-source"]
     try:
         review = json.loads(review_path.read_text(encoding="utf-8"))
         semantic_review = json.loads(semantic_review_path.read_text(encoding="utf-8"))
@@ -489,7 +515,7 @@ def agent_asset_review_problems(
         ".cursor/standards/agent-rules-scoring-standard.md",
         "tools/audit.py",
     }
-    if not _asset_overall_evidence_valid(root, rule_evidence, required_rule_evidence):
+    if not _asset_overall_evidence_valid(sources, rule_evidence, required_rule_evidence):
         problems.append("asset-review-rule-evidence")
     if len(str(rule_review.get("semantic_rationale", "")).strip()) < 40:
         problems.append("asset-review-rule-rationale")
@@ -504,13 +530,17 @@ def agent_asset_review_problems(
     row_map = {row.get("name"): row for row in rows}
     if len(rows) != len(SKILL_NAMES) or len(row_map) != len(rows) or set(row_map) != set(SKILL_NAMES):
         problems.append("asset-review-skills-coverage")
+    cases = load_behavior_cases(root)
     for name in SKILL_NAMES:
         row = row_map.get(name)
         if not row:
             continue
         label = f"asset-review-skill:{name}"
         canonical = root / ".agents" / "skills" / name / "SKILL.md"
-        mirror = root / ".cursor" / "skills" / name / "SKILL.md"
+        mirror = root / ".cursor" / "skills" / name / CURSOR_TEMPLATE_NAME
+        if not all(sources.valid(path.relative_to(root).as_posix()) for path in (canonical, mirror)):
+            problems.append(f"{label}:unsafe-source")
+            continue
         expected = {
             "canonical_sha256": _file_sha256(canonical),
             "cursor_mirror_sha256": _file_sha256(mirror),
@@ -520,7 +550,7 @@ def agent_asset_review_problems(
                 "codex": _asset_host_discovery_status(receipt, "codex"),
                 "cursor": _asset_host_discovery_status(receipt, "cursor"),
             },
-            "reviewed_runtime_cases": _reviewed_runtime_cases(root, name),
+            "reviewed_runtime_cases": _reviewed_runtime_cases(cases, name),
             "verdict": "pass",
             "findings": [],
             "audit_unverified": [],
@@ -529,18 +559,18 @@ def agent_asset_review_problems(
         }
         if any(row.get(key) != value for key, value in expected.items()) or not _asset_skill_scores_are_excellent(row):
             problems.append(f"{label}:score-or-binding")
-        problems.extend(_asset_subscore_review_problems(root, name, row))
+        problems.extend(_asset_subscore_review_problems(sources, name, row))
         if canonical.read_bytes() != mirror.read_bytes():
             problems.append(f"{label}:mirror-drift")
         evidence = row.get("evidence")
         required_evidence = {
             f".agents/skills/{name}/SKILL.md",
-            f".cursor/skills/{name}/SKILL.md",
+            f".cursor/skills/{name}/{CURSOR_TEMPLATE_NAME}",
             ".cursor/standards/agent-skills-scoring-standard.md",
             "release/evidence/host-smoke.json",
             "release/evidence/host-smoke-independent-review.json",
         }
-        if not _asset_overall_evidence_valid(root, evidence, required_evidence):
+        if not _asset_overall_evidence_valid(sources, evidence, required_evidence):
             problems.append(f"{label}:evidence")
         rationale = str(row.get("semantic_rationale", "")).strip()
         if (
@@ -587,6 +617,8 @@ def agent_asset_review_problems(
     }
     if any(marker in json.dumps(review, ensure_ascii=False).lower() for marker in path_markers):
         problems.append("asset-review-path-leak")
+    if not sources.unchanged():
+        problems.append("asset-review-evidence-drift")
     return sorted(set(problems))
 
 
@@ -610,12 +642,13 @@ def _skill_problems(root: Path) -> list[str]:
     canonical_root = root / ".agents" / "skills"
     mirror_root = root / ".cursor" / "skills"
     canonical_names = {path.parent.name for path in canonical_root.glob("*/SKILL.md")} if canonical_root.is_dir() else set()
-    mirror_names = {path.parent.name for path in mirror_root.glob("*/SKILL.md")} if mirror_root.is_dir() else set()
+    mirror_names = {path.parent.name for path in mirror_root.glob(f"*/{CURSOR_TEMPLATE_NAME}")} if mirror_root.is_dir() else set()
+    problems.extend(f"active-cursor-mirror:{path.parent.name}" for path in sorted(mirror_root.rglob("SKILL.md")))
     problems.extend(f"unexpected-codex-skill:{name}" for name in sorted(canonical_names - expected))
     problems.extend(f"unexpected-cursor-skill:{name}" for name in sorted(mirror_names - expected))
     for name in SKILL_NAMES:
         canonical = root / ".agents" / "skills" / name / "SKILL.md"
-        mirror = root / ".cursor" / "skills" / name / "SKILL.md"
+        mirror = root / ".cursor" / "skills" / name / CURSOR_TEMPLATE_NAME
         if not canonical.is_file():
             problems.append(f"missing-codex-skill:{name}")
             continue
@@ -759,29 +792,9 @@ def _release_runtime_checks(root: Path, lock_ok: bool) -> dict[str, Any]:
             # ZIP omits receipt bytes. Copy only verified regular evidence files
             # from the source worktree into the clean copy before full tests.
             materialize_evidence(root, clean)
-            clean_environment = os.environ.copy()
-            clean_environment["DEVBLUEPRINT_AUDIT_CLEAN_COPY"] = "1"
-            # Keep the legacy alias so nested tests still short-circuit correctly.
-            clean_environment["SAMPLEV3_AUDIT_CLEAN_COPY"] = "1"
-            completed = subprocess.run(
-                [
-                    sys.executable,
-                    "-m",
-                    "pytest",
-                    "-q",
-                    "-p",
-                    "no:cacheprovider",
-                    f"--junitxml={junit_path}",
-                    "tests",
-                ],
-                cwd=clean,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=180,
-                env=clean_environment,
-            )
+            completed, workers, seconds = clean_suite.run(clean, junit_path)
+            result["clean_test_workers"] = workers
+            result["clean_test_seconds"] = round(seconds, 3)
             test_count = skipped_count = failure_count = error_count = 0
             if junit_path.is_file():
                 try:
@@ -863,8 +876,31 @@ def _release_runtime_checks(root: Path, lock_ok: bool) -> dict[str, Any]:
     return result
 
 
+def missing_contract_rules(text: str) -> list[str]:
+    """Check the normative English body independently of Markdown wrapping."""
+    body = " ".join(text.split())
+    rules = {
+        "purpose": "purpose_problem=",
+        "retirement": "purpose_review_or_retirement_signal=",
+        "scope": "Derive an observable success checklist",
+        "authority": "Do not re-ask confirmation per command or per file",
+        "consumers": "B/C are required impact",
+        "unrelated": "Unrelated D/E stay suggestions only",
+        "freshness": "After the last related edit, run the right checks and read real results",
+        "honesty": "unverified item → report partial completion",
+        "diff": "review the full diff and classify every changed file",
+        "evidence": "A self-written PASS, an empty response, or a successful push proves no behavior",
+        "state": "Do not create or update governance ledgers, task `state.json`",
+        "implementation": "implementation-quality",
+    }
+    return [name for name, clause in rules.items() if clause not in body]
+
+
 def audit(root: Path) -> dict[str, Any]:
     root = root.resolve()
+    receipts = _ReviewSources(root)
+    # Capture every input, even if one is missing, before any dependent checks.
+    receipt_inputs = [receipts.valid(path) for path in CANONICAL_EVIDENCE_FILES]
     critical: list[str] = []
     checks: dict[str, dict[str, Any]] = {}
     source_problems = inventory_problems(root)
@@ -897,19 +933,8 @@ def audit(root: Path) -> dict[str, Any]:
 
     contract_path = root / "docs" / "governance" / "AGENT-CONTRACT.md"
     contract = _read(contract_path) if contract_path.is_file() else ""
-    contract_markers = (
-        "purpose_problem=",
-        "purpose_review_or_retirement_signal=",
-        "先對齊成功，再動手",
-        "不得逐命令或逐檔再次要求確認",
-        "必要影響範圍",
-        "D／E 只能列為建議",
-        "最後一次相關編輯後",
-        "只能回報部分完成",
-        "state.json",
-        "implementation-quality",
-    )
-    contract_ok = all(marker in contract for marker in contract_markers)
+    missing_rules = missing_contract_rules(contract)
+    contract_ok = not missing_rules
     if not contract_ok:
         critical.append("agent-contract-cannot-prevent-known-p0")
     contract_drift = sync_contracts(root, check=True) if contract_path.is_file() else ["missing-canonical-contract"]
@@ -933,11 +958,11 @@ def audit(root: Path) -> dict[str, Any]:
     trace_ok = trace_template.is_file() and "產品已進入實作或驗收" in _read(trace_template)
     rule_score = (10 if contract_ok else 0) + (4 if not contract_drift else 0) + (
         3 if scoring_single_source and (root / "docs" / "governance" / "AUTHORITY.md").is_file() else 0
-    ) + (3 if trace_ok and "完整 diff" in contract else 0)
+    ) + (3 if trace_ok and "diff" not in missing_rules else 0)
     checks["rule_governance"] = {
         "score": rule_score,
         "max": 20,
-        "details": {"contract": contract_ok, "generated_drift": contract_drift, "single_scoring_source": scoring_single_source, "trace": trace_ok, "agent_inventory_problems": source_problems},
+        "details": {"contract": contract_ok, "missing_rules": missing_rules, "generated_drift": contract_drift, "single_scoring_source": scoring_single_source, "trace": trace_ok, "agent_inventory_problems": source_problems},
     }
 
     skill_problems = _skill_problems(root)
@@ -1099,6 +1124,10 @@ def audit(root: Path) -> dict[str, Any]:
     raw_score = sum(item["score"] for item in checks.values())
     if maximum != 100:
         critical.append(f"rubric-weight-mismatch:{maximum}")
+    stable = receipts.unchanged()
+    release_gates["release-evidence-stable"] = stable and all(receipt_inputs)
+    if not stable:
+        critical.append("release-evidence-drift")
     score = 0 if critical else raw_score
     release_eligible, release_blockers, release_status = _release_disposition(
         score, critical, release_gates=release_gates
@@ -1134,7 +1163,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     try:
-        apply_cursor_agent_dir_path()
+        configure_host_paths()
     except ValueError as error:
         parser.error(str(error))
     root = Path(args.root).resolve()

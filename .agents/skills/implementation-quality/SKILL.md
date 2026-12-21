@@ -31,6 +31,11 @@ architecture gap or settings-driven mitigation.
 
 ## Workflow
 
+For user journeys or model-assisted work use `docs/governance/PRODUCT-ACCEPTANCE.md`.
+Record old capabilities and missing data before combining screens. Compare the
+same task across roles and devices. Test partial failure with the original
+saved record. Use project policy for providers, budgets and scoring.
+
 1. Define one observable success outcome; do not ask for confirmation when the
    request already determines it. Size the work as L0, L1, or L2 per the agent
    contract before loading extra Skills or writing design docs.
