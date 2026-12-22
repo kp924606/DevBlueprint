@@ -1,5 +1,21 @@
 # 發行完整性與乾淨套件
 
+## Receiver-controlled staging
+
+For automated handoff use [stage](../tools/release_delivery.py) with the
+[receiver contract](../docs/governance/AGENT-HANDOFF.md#deliver-a-reviewed-file).
+Configure the host paths as for the [native audit](../docs/governance/HOST-SMOKE.md).
+Use a trusted, reviewed Git checkout and an approved published operation
+(`change-handoff` in the supplied configuration). The audit runs checkout
+code. Hold a private lease on both the checkout and a separate output
+directory. Pin the reviewed ZIP digest independently before staging.
+
+The receiver builds in private and runs the official audit. Missing evidence
+or ineligibility withholds the file. Supply independent measurements for
+the original checks and keep publication credentials outside worker access.
+A local file proves only staging. Direct packaging, Git and GitHub commands
+remain separate operator actions. Keep remote verification below.
+
 ## Check the bytes that Git will publish
 
 1. Finish source edits and synchronize contracts and Skills. Run

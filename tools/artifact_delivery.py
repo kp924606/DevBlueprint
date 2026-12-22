@@ -1,7 +1,7 @@
 """Create a verified local artifact once. The only producer input is inert bytes."""
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from hashlib import file_digest, sha256
 import os
@@ -10,10 +10,12 @@ import re
 import stat
 import tempfile
 
+from tools.agent_exchange import encode
 from tools.bootstrap import validate_install_path
 from tools.change_dispatch import Approval, authorize
 from tools.decision_scope import Requirements, Scope, Score, Tally
 from tools.delivery import Observation, Task
+from tools.prepared_context import Prepared
 from tools.skill_probe_reader import _validated_root
 
 
@@ -123,6 +125,40 @@ def _matches(path: Path, digest: str) -> bool:
     return True
 
 
+def _approved(contract: Contract, task: Task, verify_claim: Callable[[Contract], bool]) -> Prepared:
+    return authorize(contract.root, task=task, operation=contract.approval.operation,
+                     approval=contract.approval, verify_claim=lambda _: verify_claim(contract))
+
+
+def receive(
+    *, contract: Contract, task: Task, collect: Callable[[Prepared], bytes],
+    verify_claim: Callable[[Contract], bool], measure: Callable[[Task, str, bytes], Measurements],
+    progress: Callable[[str], None],
+) -> dict:
+    """Hold the receiver's private directory lease throughout this operation.
+
+    All callbacks belong to the receiver. Only collect may start an isolated
+    worker. Pass it the prepared inputs and accept only inert output bytes.
+    These local reads provide no evidence of native host behavior.
+    """
+    if type(contract) is not Contract or not all(map(callable, (collect, verify_claim, measure, progress))):
+        raise ValueError("Require a trusted contract and receiver callbacks")
+    parent = _validated_root(contract.target.parent).stat()
+
+    def current(plan: Contract) -> bool:
+        return verify_claim(plan) is True and os.path.samestat(parent, _validated_root(plan.target.parent).stat())
+
+    prepared = _approved(contract, task, current)
+    # Keep the method lock in the preparation pin. Identify the actual output separately.
+    run = replace(prepared.run, candidate=contract.candidate)
+    progress(encode(run, "progress", "Procedures prepared"))
+    fresh = _approved(contract, task, current)
+    if fresh.run.pin != run.pin:
+        raise ValueError("Preparation changed before collection")
+    content = collect(replace(fresh, run=run))
+    return deliver(contract=contract, task=task, content=content, verify_claim=current, measure=measure)
+
+
 def deliver(
     *, contract: Contract, task: Task, content: bytes,
     verify_claim: Callable[[Contract], bool],
@@ -137,8 +173,7 @@ def deliver(
     parent = _validated_root(target.parent).stat()
 
     def check():
-        authorize(contract.root, task=task, operation=contract.approval.operation,
-                  approval=contract.approval, verify_claim=lambda _: verify_claim(contract))
+        _approved(contract, task, verify_claim)
         if not os.path.samestat(parent, _validated_root(target.parent).stat()):
             raise ValueError("Destination directory changed")
 

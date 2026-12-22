@@ -138,18 +138,27 @@ the delivery decision. The receiver can run without a model.
    [delivery](../../tools/artifact_delivery.py) under that lease.
 
 ```python
-from tools.artifact_delivery import Contract, deliver
+from tools.artifact_delivery import Contract, receive
 from tools.decision_scope import Requirements
 
-def receive(order, data, claim_is_current, observe_candidate):
+def stage_file(order, collect_after_reads, claim_is_current, observe_candidate, notify):
     requirements = Requirements(order.maximum, order.threshold, order.test_total)
     contract = Contract(order.root, order.approval, order.digest,
                         order.destination, requirements, order.since)
-    return deliver(contract=contract, task=order.task, content=data,
-                   verify_claim=claim_is_current, measure=observe_candidate)
+    return receive(contract=contract, task=order.task, collect=collect_after_reads,
+                   verify_claim=claim_is_current, measure=observe_candidate,
+                   progress=notify)
 ```
 
-Only `data` comes from the producer. The claim callback checks the whole
+The receiver owns all callbacks. Only `collect_after_reads(prepared)` may
+launch a worker. Pass the verified sources to that worker and return its
+output as inert bytes. Keep the worker stream private. Send the coordinator's
+progress frame to a separate channel. It cannot authorize a delivery.
+The receiver reads the required procedures and checks authority before
+notification, repeats those checks before collection and checks again at
+delivery. For bytes already collected, `deliver` checks delivery only.
+
+The claim callback checks the whole
 contract against the receiver's current authorization. The measurement
 callback gets the task, digest and bytes and returns `Measurements` with
 independent observations, a `Score` and a `Tally` where required. Check

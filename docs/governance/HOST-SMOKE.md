@@ -10,6 +10,21 @@
 任何一層的 `failed`、`pending`、`skipped`、stale hash 或 `unverified` 都不能換算成 PASS。這些命令只在
 人類明確進行 release audit 時執行，不是日常工作閘門，也不由 Hook、Stop 或自動 follow-up 觸發。
 
+## 錄製前的隔離與控制
+
+使用獨立 checkout，比對已審核的 Git tree、lock 及工具版本。檢查上層 AGENTS.md、全域
+Rules、重複 Skill、Hooks 和環境覆寫。只保留來源與是否存在的診斷，不匯出內容、權杖或私人路徑。
+遇到可能干擾的上層規則時，改用乾淨目錄。保留原始失敗，不改使用者的全域設定。
+
+[主機政策](../../config/host-capabilities.json) 的 `recording_models` 決定正式組合。
+啟動與重播都必須符合核准設定。缺少設定、額外模型、重複 JSON 欄位、非有限常數、
+混用布林值與整數都會使對應檢查失敗。更換供應商介面前，先確認同一模型、模式、
+工具限制及完整事件順序都可驗證。只約束最後輸出的 schema 無法保證讀取先於首段文字。
+
+[接收端](AGENT-HANDOFF.md#deliver-a-reviewed-file) 可在派工前自行讀完整份程序。
+該流程只證明受控交付。原生錄製仍須由主機自行選用及讀取，完整保留第一段輸出與工具事件。
+預先提供本文、過濾開場白、合併多次回覆或重抽成功樣本都不能取得原生分數。
+
 ## 手動發行順序
 
 正式 capture／review／verify／audit 必須共用同一 process PATH：將完整已安裝

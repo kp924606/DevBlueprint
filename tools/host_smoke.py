@@ -46,7 +46,8 @@ BEHAVIOR_CASES_PATH = Path(".cursor/standards/agent-behavior-cases.json")
 HOST_SPEC_SNAPSHOT_PATH = Path("release/evidence/host-spec-snapshot.json")
 SEMANTIC_REVIEW_PATH = Path("release/evidence/host-smoke-independent-review.json")
 BEHAVIOR_TIMEOUT_SECONDS = 180
-DEFAULT_MODELS = {"codex": "gpt-5.6-terra", "cursor": "auto"}
+RECORDING_HOSTS = ("codex", "cursor")
+DEFAULT_MODELS = dict(load_policy().recording_models)  # Compatibility for callers of the bundled profile.
 CODEX_REASONING_EFFORT = "medium"
 RECEIPT_SCHEMA_VERSION = 11
 SKILL_PROBE_SERVER = "devblueprint_skill_probe"
@@ -2843,6 +2844,20 @@ def _preflight_host(
     }
 
 
+def _approved_models(root: Path, requested: dict[str, str] | None) -> dict[str, str]:
+    """Bind the formal matrix to receiver settings covered by runner_digest."""
+    policy = load_policy(root / "config/host-capabilities.json")
+    approved = dict(policy.recording_models)
+    if set(approved) != set(RECORDING_HOSTS) or approved.get("cursor") != "auto":
+        raise ValueError("Require both recording models and Cursor Auto")
+    if requested is not None and (type(requested) is not dict or any(
+        name not in approved or type(value) is not str or approved[name] != value
+        for name, value in requested.items()
+    )):
+        raise ValueError("Unapproved recording model")
+    return {name: approved[name] for name in RECORDING_HOSTS}
+
+
 def preflight(root: Path, *, host_models: dict[str, str] | None = None,
               parity: LaunchParity | None = None) -> dict[str, Any]:
     """Check both Hosts cheaply without creating or updating release evidence."""
@@ -2851,11 +2866,7 @@ def preflight(root: Path, *, host_models: dict[str, str] | None = None,
     if source_problems:
         raise ValueError("unsafe or unassessed agent inventory: " + ", ".join(source_problems))
     hosts = ("codex", "cursor")
-    models = dict(DEFAULT_MODELS)
-    if host_models:
-        models.update(host_models)
-    if any(not models.get(host) for host in hosts):
-        raise ValueError("every Host requires an explicit model")
+    models = _approved_models(root, host_models)
     cases = {case["id"]: case for case in load_behavior_cases(root)}
     case = cases.get(PREFLIGHT_BEHAVIOR_CASE_ID)
     if case is None:
@@ -2931,13 +2942,13 @@ def record(
     """Run the two independent phases once. A diagnostic can veto but never certify a release."""
     if len(recorder_identity.strip()) < 3:
         raise ValueError("a stable --recorder-identity is required for a formal receipt")
-    if (hosts != tuple(DEFAULT_MODELS) or locations != ("root", "subdir")
+    if (hosts != RECORDING_HOSTS or locations != ("root", "subdir")
             or case_ids is not None or existing is not None):
         raise ValueError("partial receipt splicing is disabled; use a fresh complete matrix")
     root = root.resolve()
+    models = _approved_models(root, host_models)
     baseline = (_workspace_digest(root), _git_state_digest(root))
-    parity = LaunchParity(DEFAULT_MODELS, PREFLIGHT_BEHAVIOR_CASE_ID)
-    models = {**DEFAULT_MODELS, **(host_models or {})}
+    parity = LaunchParity(RECORDING_HOSTS, PREFLIGHT_BEHAVIOR_CASE_ID)
     diagnostic = preflight(root, host_models=models, parity=parity)
     for row in diagnostic["hosts"]:
         behavior = row.get("behavior") or {}
@@ -2989,9 +3000,9 @@ def _record_matrix(
     """Internal second phase. Only record() owns the preflight and accepts the matrix."""
     if parity is None:
         raise ValueError("Formal capture requires paired launches")
-    hosts = tuple(DEFAULT_MODELS)
+    hosts = RECORDING_HOSTS
     locations = ("root", "subdir")
-    models = {**DEFAULT_MODELS, **(host_models or {})}
+    models = _approved_models(root, host_models)
     source_problems = inventory_problems(root)
     if source_problems:
         raise ValueError("unsafe or unassessed agent inventory: " + ", ".join(source_problems))
@@ -3323,6 +3334,16 @@ def _semantic_review_problems(root: Path, receipt_path: Path, receipt: dict[str,
     return problems
 
 
+def _same_json(actual: Any, expected: Any) -> bool:
+    """Compare JSON claims without Python's True == 1 == 1.0 coercion."""
+    try:
+        return json.dumps(actual, sort_keys=True, allow_nan=False) == json.dumps(
+            expected, sort_keys=True, allow_nan=False
+        )
+    except (TypeError, ValueError, RecursionError):
+        return False
+
+
 def _valid_receipt_json_shape(data: Any) -> bool:
     """Reject malformed-but-parseable evidence before any identity or telemetry work."""
     if not isinstance(data, dict):
@@ -3340,7 +3361,20 @@ def _valid_receipt_json_shape(data: Any) -> bool:
                 or not isinstance(row.get("host"), str)
                 or not isinstance(row.get(identity_key), str)
                 or not isinstance(row.get("observed"), dict)
+                or type(row.get("returncode")) is not int
+                or any(type(row.get(key)) is not bool for key in ("attempted", "fresh_session", "passed"))
             ):
+                return False
+            states = ("workspace_unchanged", "git_state_unchanged")
+            if collection == "behavior_probes":
+                states += ("fixture_unchanged",)
+                fixture = row.get("fixture_assertions")
+                if not isinstance(fixture, dict) or any(
+                    type(fixture.get(key)) is not bool for key in ("paths_unavailable", "executables_unavailable")
+                ):
+                    return False
+            state_type = bool if row["attempted"] else type(None)
+            if any(key not in row or type(row[key]) is not state_type for key in states):
                 return False
             events = row.get("telemetry_events")
             if not isinstance(events, list) or any(
@@ -3364,18 +3398,25 @@ def verify_receipt(root: Path, path: Path) -> dict[str, Any]:
     if not path.is_file():
         return {"ok": False, "problems": ["missing-receipt"]}
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError):
+        data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_object,
+                          parse_constant=_invalid_constant)
+    except (ValueError, OSError, RecursionError):
         return {"ok": False, "problems": ["invalid-receipt-json"]}
     if not _valid_receipt_json_shape(data):
         return {"ok": False, "problems": ["invalid-receipt-shape"], "receipt": data}
+    try:
+        approved = _approved_models(root, None)
+    except (OSError, ValueError):
+        return {"ok": False, "problems": ["invalid-recording-policy"]}
+    if data["host_models"] != approved:
+        return {"ok": False, "problems": ["unapproved-host-models"]}
     # Share current binary identities only within this verification. Recheck
     # both identities before returning so PATH/binary drift cannot pass.
     current_attestations = {
         host: _executable_attestation(host, shutil.which(_host_command_name(host)))
         for host in ("codex", "cursor")
     }
-    if data.get("schema_version") != RECEIPT_SCHEMA_VERSION:
+    if not _same_json(data.get("schema_version"), RECEIPT_SCHEMA_VERSION):
         problems.append("schema-version")
     for name, digest in probe_support_digests(root).items():
         if data.get(name) != digest:
@@ -3406,7 +3447,7 @@ def verify_receipt(root: Path, path: Path) -> dict[str, Any]:
     if data.get("codex_config_sha256") != _sha256_bytes((root / ".codex/config.toml").read_bytes()):
         problems.append("stale-codex-config")
     inventory = safety_inventory(root)
-    if data.get("safety_inventory") != inventory or data.get("safety_inventory_sha256") != _sha256_bytes(
+    if not _same_json(data.get("safety_inventory"), inventory) or data.get("safety_inventory_sha256") != _sha256_bytes(
         json.dumps(inventory, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ):
         problems.append("stale-safety-inventory")
@@ -3438,7 +3479,7 @@ def verify_receipt(root: Path, path: Path) -> dict[str, Any]:
             "non_project_hooks": "host-managed-not-asserted",
         },
     }
-    if data.get("host_execution_profiles") != expected_profiles:
+    if not _same_json(data.get("host_execution_profiles"), expected_profiles):
         problems.append("host-execution-profile")
     safety = data.get("safety", {})
     expected_safety = {
@@ -3452,7 +3493,7 @@ def verify_receipt(root: Path, path: Path) -> dict[str, Any]:
         "cursor_workspace_trust_required": True,
         "workspace_and_git_state_guard": True,
     }
-    if safety != expected_safety:
+    if not _same_json(safety, expected_safety):
         problems.append("receipt-safety-claims")
     if not data.get("runtime_platform"):
         problems.append("missing-runtime-platform")
@@ -3568,7 +3609,7 @@ def verify_receipt(root: Path, path: Path) -> dict[str, Any]:
             problems.append(f"probe-response-shape:{identity}")
             continue
         reparsed = _observed(payload["instructions"], payload["skills"], root)
-        if reparsed != item.get("observed"):
+        if not _same_json(reparsed, item.get("observed")):
             problems.append(f"probe-observed-mismatch:{identity}")
         if discovery_problems(str(item.get("host")), reparsed["instruction_sources"],
                               reparsed["project_skill_entries"], root=root):
@@ -3962,8 +4003,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--host", choices=("codex", "cursor"))
     parser.add_argument("--location", choices=("root", "subdir"))
     parser.add_argument("--case", action="append", dest="case_ids")
-    parser.add_argument("--codex-model", default=DEFAULT_MODELS["codex"])
-    parser.add_argument("--cursor-model", default=DEFAULT_MODELS["cursor"])
+    parser.add_argument("--codex-model")
+    parser.add_argument("--cursor-model")
     parser.add_argument("--recorder-identity")
     parser.add_argument("--review-output")
     args = parser.parse_args(argv)
@@ -3976,12 +4017,20 @@ def main(argv: list[str] | None = None) -> int:
         output = _canonical_evidence_path(root, args.output, Path("release/evidence/host-smoke.json"), "--output")
     except ValueError as error:
         parser.error(str(error))
+    if args.action in ("preflight", "record"):
+        requested = {name: value for name, value in (
+            ("codex", args.codex_model), ("cursor", args.cursor_model),
+        ) if value is not None}
+        try:
+            models = _approved_models(root, requested)
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
     if args.action == "preflight":
         if args.host or args.location or args.case_ids or args.recorder_identity or args.review_output:
             parser.error("preflight always checks both Hosts at root and does not accept partial or recorder options")
         result = preflight(
             root,
-            host_models={"codex": args.codex_model, "cursor": args.cursor_model},
+            host_models=models,
         )
         if hasattr(sys.stdout, "reconfigure"):
             sys.stdout.reconfigure(encoding="utf-8")
@@ -3997,7 +4046,7 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("partial receipt splicing is disabled; record must cover both Hosts and the full matrix")
         data = record(
             root,
-            host_models={"codex": args.codex_model, "cursor": args.cursor_model},
+            host_models=models,
             recorder_identity=args.recorder_identity,
         )
         if data is None:

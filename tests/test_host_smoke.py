@@ -2116,6 +2116,7 @@ def test_pending_receipt_reports_root_cause_without_semantic_cascade(tmp_path, m
             "cursor", cases[row["case_id"]], data["host_models"]["cursor"], reason="usage-limit",
         ))
     cursor_rows[0].update(attempted=True, fresh_session=True, returncode=1,
+                          workspace_unchanged=True, git_state_unchanged=True, fixture_unchanged=True,
                           missing=["returncode:1"], diagnostic_excerpt="<external-unavailability:usage-limit>")
     for row in data["probes"]:
         if row["host"] == "cursor":
@@ -3569,6 +3570,9 @@ def test_windows_stdlib_runner_cleans_early_parent_child_and_grandchild(
 
 
 def test_record_cli_reports_capture_pending_review_not_release_pass(tmp_path, monkeypatch, capsys):
+    config = Path("config/host-capabilities.json")
+    (tmp_path / config).parent.mkdir()
+    (tmp_path / config).write_bytes((ROOT / config).read_bytes())
     row = {
         "host": "codex",
         "location": "root",

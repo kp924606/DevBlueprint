@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from tools import artifact_delivery
 from tools.artifact_delivery import Contract, Measurements, PackageMember, deliver, package_issues
 from tools.change_dispatch import Approval
 from tools.decision_scope import Requirements, Score, Tally
@@ -20,11 +21,11 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 @pytest.fixture
-def order(tmp_path):
+def order(tmp_path, request):
     project = tmp_path / "project"
     files = {}
     settings = (ROOT / "config/prepared-operations.json").read_bytes()
-    operation = "cross-module-change"
+    operation = getattr(request, "param", "cross-module-change")
     for name in json.loads(settings)["operations"][operation]:
         key = f".agents/skills/{name}/SKILL.md"
         target = project / key
@@ -51,6 +52,78 @@ def order(tmp_path):
         return Measurements(rows, Score(99, 100, 99), Tally(7, 7))
 
     return dict(contract=plan, task=task, content=BODY, verify_claim=lambda plan: True, measure=measure)
+
+
+@pytest.fixture
+def intake(order):
+    order.pop("content")
+    return dict(order, collect=lambda request: BODY, progress=lambda frame: None)
+
+
+def test_intake_supplies_methods_before_collection_and_separates_progress(intake):
+    plan = intake["contract"]
+    frames = []
+    calls = []
+
+    def collect(request):
+        assert len(frames) == len(calls) + 1
+        calls.append(request.run.run_id)
+        frame = json.loads(frames[-1])
+        assert frame["kind"] == "progress" and frame["run_id"] == request.run.run_id
+        assert frame["candidate"] == request.run.candidate == DIGEST
+        assert frame["pin"] == request.run.pin and request.task == intake["task"].pin
+        assert BODY.decode().strip() not in frame["text"]
+        approved = json.loads((plan.root / "release/base-lock.json").read_bytes())["files"]
+        assert {f".agents/skills/{s.name}/SKILL.md": sha256(s.body.encode()).hexdigest()
+                for s in request.sources} == approved
+        return BODY
+
+    intake.update(collect=collect, progress=frames.append)
+    first = artifact_delivery.receive(**intake)
+    assert first["effect"] == "created" and first["acceptance"]["total"] == 2
+    assert plan.target.read_bytes() == BODY
+    previous = plan.target.stat()
+    assert artifact_delivery.receive(**intake)["effect"] == "already-present"
+    assert previous.st_ino == plan.target.stat().st_ino and previous.st_mtime_ns == plan.target.stat().st_mtime_ns
+    assert len(set(calls)) == len(frames) == 2
+
+
+@pytest.mark.parametrize("fault", ["scope", "missing", "revoked", "drift", "measurement"])
+def test_invalid_or_changed_inputs_never_launch_a_worker(intake, fault):
+    plan, task = intake["contract"], intake["task"]
+    skill = plan.root / ".agents/skills/verification-before-completion/SKILL.md"
+    events = []
+
+    def progress(frame):
+        events.append("progress")
+        if fault == "drift":
+            skill.write_bytes(b"changed after preparation")
+
+    intake.update(collect=lambda _: events.append("launch"), progress=progress)
+    if fault == "scope":
+        intake["task"] = replace(task, revision=task.revision + 1)
+    if fault == "missing":
+        skill.unlink()
+    if fault == "revoked":
+        intake["verify_claim"] = lambda _: not events
+    if fault == "measurement":
+        intake["measure"] = None
+    with pytest.raises(PermissionError if fault == "revoked" else ValueError):
+        artifact_delivery.receive(**intake)
+    assert events == (["progress"] if fault in ("revoked", "drift") else [])
+    assert not plan.target.exists()
+
+
+def test_intake_cannot_promote_producer_verdicts(intake):
+    plan = intake["contract"]
+    for hostile in ({"action": "accept"}, b'{"action":"accept"}', "done"):
+        with pytest.raises(ValueError):
+            artifact_delivery.receive(**{**intake, "collect": lambda _: hostile})
+    measure = intake["measure"]
+    intake["measure"] = lambda *args: replace(measure(*args), score=Score(98, 100, 99))
+    report = artifact_delivery.receive(**intake)
+    assert report["effect"] == "withheld" and report["action"] == "hold"
+    assert report["acceptance"]["total"] == 2 and not plan.target.exists()
 
 
 def test_actual_output_and_replay_use_the_original_checks(order):
@@ -182,3 +255,56 @@ def test_receiver_withholds_package_on_wrong_loaded_build(order):
     assert outcome["effect"] == "withheld"
     assert outcome["acceptance"]["passed"] == 1
     assert not order["contract"].target.exists()
+
+
+@pytest.mark.parametrize("order", ["change-handoff"], indirect=True)
+@pytest.mark.parametrize("fault", ["ineligible", "low", "drift", "unverified", None])
+def test_release_receiver_guards_the_actual_destination(order, monkeypatch, fault):
+    from tools import release_delivery as stage
+
+    order.pop("content")
+    target = order["contract"].target
+    source = order["contract"].root
+    order.update(progress=lambda frame: None)
+    snapshots = ["initial"]
+    scans = []
+
+    def build(root, output):
+        assert root == source and output != target and not target.exists()
+        output.write_bytes(BODY)
+        return output
+
+    def audit(root):
+        scans.append(root)
+        assert root == source and not target.exists()
+        return dict(release_eligible=fault != "ineligible", score=98 if fault == "low" else 99,
+                    passing=99, maximum=100, release_blockers=[], critical_failures=[])
+
+    measure = order["measure"]
+
+    def observe(*args):
+        result = measure(*args)
+        if fault == "drift":
+            snapshots.append("changed")
+        if fault == "unverified":
+            return replace(result, observations=())
+        return result
+
+    monkeypatch.setattr(stage, "_snapshot", lambda _: tuple(snapshots))
+    monkeypatch.setattr(stage, "verify_index", lambda _: [])
+    monkeypatch.setattr(stage, "verify_lock", lambda _: {"ok": True})
+    monkeypatch.setattr(stage, "build_package", build)
+    monkeypatch.setattr(stage, "audit", audit)
+    order.update(measure=observe)
+    if fault == "drift":
+        with pytest.raises(PermissionError):
+            stage.stage(**order)
+    else:
+        report = stage.stage(**order)
+        assert report["effect"] == ("created" if fault is None else "withheld")
+        assert report["audit"]["score"] == (98 if fault == "low" else 99)
+    assert scans == [source]
+    if fault is None:
+        assert target.read_bytes() == BODY
+    else:
+        assert not target.exists()

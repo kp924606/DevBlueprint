@@ -1,7 +1,7 @@
 """Check independently observed capabilities for one host invocation."""
 
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import json
 from pathlib import Path
 from types import MappingProxyType
@@ -49,6 +49,7 @@ def _names(values: object) -> tuple[str, ...]:
 class Policy:
     required: tuple[str, ...]
     additional_by_host: Mapping[str, tuple[str, ...]]
+    recording_models: Mapping[str, str] = field(default_factory=dict)
 
     def __post_init__(self):
         required = _names(self.required)
@@ -62,6 +63,12 @@ class Policy:
             if not _name(host) or not names or set(names).intersection(required):
                 raise ValueError("Host-specific requirements must add distinct capabilities")
             extra[host] = names
+        if not isinstance(self.recording_models, Mapping) or any(
+            not _name(host) or not _name(model) or model.startswith("-")
+            for host, model in self.recording_models.items()
+        ):
+            raise ValueError("Expected explicit recording models by host")
+        object.__setattr__(self, "recording_models", MappingProxyType(dict(self.recording_models)))
         object.__setattr__(self, "required", required)
         object.__setattr__(self, "additional_by_host", MappingProxyType(extra))
 
@@ -81,10 +88,11 @@ def load_policy(path: Path | None = None) -> Policy:
     if path is None:
         path = Path(__file__).resolve().parents[1] / "config/host-capabilities.json"
     data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique)
-    if (type(data) is not dict or set(data) != {"schema_version", "required", "additional_by_host"}
+    keys = {"schema_version", "required", "additional_by_host"}
+    if (type(data) is not dict or set(data) not in (keys, keys | {"recording_models"})
             or type(data["schema_version"]) is not int or data["schema_version"] != 1):
         raise ValueError("Unsupported capability policy")
-    return Policy(data["required"], data["additional_by_host"])
+    return Policy(data["required"], data["additional_by_host"], data.get("recording_models", {}))
 
 
 def assess(

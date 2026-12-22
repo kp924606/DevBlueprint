@@ -69,6 +69,9 @@ def test_cli_and_api_both_reject_failed_preflight_without_replacing_receipt(tmp_
     output = tmp_path / "release/evidence/host-smoke.json"
     output.parent.mkdir(parents=True)
     output.write_bytes(b"previous receipt")
+    policy = tmp_path / "config/host-capabilities.json"
+    policy.parent.mkdir()
+    policy.write_bytes((ROOT / "config/host-capabilities.json").read_bytes())
     assert h.main(["record", "--root", str(tmp_path), "--recorder-identity", "review-coordinator",
                    "--output", str(output)]) == 1
     assert output.read_bytes() == b"previous receipt"
