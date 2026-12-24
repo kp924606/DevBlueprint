@@ -6,9 +6,12 @@ from datetime import UTC, datetime
 from hashlib import file_digest
 import os
 from pathlib import Path
+import re
+import stat
 import subprocess
 from types import MappingProxyType
 from typing import Literal
+from unicodedata import normalize
 
 
 @dataclass(frozen=True)
@@ -175,6 +178,101 @@ def choose_candidate(
             return result, choice
         waiting = result
     return waiting, None
+
+
+@dataclass(frozen=True)
+class ClaimPlan:
+    """A proposed write set. The host must reserve it before editing."""
+
+    ready: tuple[str, ...]
+    waiting: tuple[str, ...]
+    writes: frozenset[str]
+
+
+def _checkout_identity(root: Path) -> str:
+    if any(name in os.environ for name in (
+        "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    )):
+        raise ValueError("Remove inherited Git path overrides")
+    if not root.is_absolute() or not root.is_dir() or root.resolve(strict=True) != root:
+        raise ValueError("Use the physical worktree root")
+    try:
+        top = subprocess.check_output(
+            ["git", "--no-optional-locks", "rev-parse", "--show-toplevel"],
+            cwd=root, stderr=subprocess.PIPE, timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ValueError("Cannot verify the Git worktree") from exc
+    info = root.stat()
+    if not info.st_ino or not root.samefile(Path(os.fsdecode(top.rstrip(b"\r\n")))):
+        raise ValueError("Expected an identifiable Git worktree root")
+    return f"{info.st_dev}:{info.st_ino}"
+
+
+def _file_identity(root: Path, name: str) -> str:
+    # Reject aliases even for files that have not yet been created.
+    path = root
+    for part in name.split("/"):
+        if (not part or part.endswith((".", " ")) or part.casefold() == ".git"
+                or re.search(r'[\\:*?"<>|\x00-\x1f]', part)
+                or re.fullmatch(r"(?i)con|prn|aux|nul|conin\$|conout\$|(?:com|lpt)[0-9¹²³]",
+                                part.partition(".")[0].rstrip())):
+            raise ValueError("Use portable repository-relative file names")
+        path = path / part
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            continue
+        if (stat.S_ISLNK(info.st_mode)
+                or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+            raise ValueError("Linked paths cannot be isolated")
+        if path == root / name:
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise ValueError("Use an unaliased regular file")
+        elif not stat.S_ISDIR(info.st_mode) or (path / ".git").exists() or path.is_mount():
+            raise ValueError("File belongs outside this worktree")
+    if path.resolve() != path:
+        raise ValueError("Path alias or escape")
+    return normalize("NFC", name.casefold())
+
+
+def plan_claim(
+    root: Path, demand: str, paths: Iterable[str], *, shared: Iterable[str] = (),
+    held: Iterable[str] = (), allow_partial: bool = False,
+) -> ClaimPlan:
+    """Plan under the host lock. Supply occupied read/write keys and canonical shared IDs.
+
+    Opt into partial grants only for independent files. A required shared
+    resource or local delivery conflict always blocks the entire request.
+    """
+    def keys(values):
+        if isinstance(values, str):
+            raise ValueError("Pass a collection of names")
+        items = tuple(values)
+        if any(not isinstance(s, str) or not s or s != s.strip() for s in items):
+            raise ValueError("Use canonical nonempty names")
+        return items
+
+    files, contracts, busy = keys(paths), frozenset(keys(shared)), frozenset(keys(held))
+    if not isinstance(demand, str) or not demand or demand != demand.strip():
+        raise ValueError("Use a canonical demand identifier")
+    if not files or type(allow_partial) is not bool or any(
+        k.startswith(("file:", "delivery:")) for k in contracts
+    ):
+        raise ValueError("Supply files, a boolean partial flag and distinct shared identities")
+    checkout = _checkout_identity(root)
+    names = tuple(_file_identity(root, name) for name in files)
+    if len(set(names)) != len(names):
+        raise ValueError("Duplicate file identity")
+    required = contracts | {f"delivery:{checkout}:{demand}"}
+    targets = {path: f"file:{checkout}:{key}" for path, key in zip(files, names)}
+    waiting = tuple(name for name in files if targets[name] in busy)
+    if required & busy or (waiting and not allow_partial):
+        return ClaimPlan((), files, frozenset())
+    ready = tuple(name for name in files if targets[name] not in busy)
+    writes = required.union(targets[name] for name in ready) if ready else frozenset()
+    return ClaimPlan(ready, waiting, writes)
 
 
 @dataclass(frozen=True)
