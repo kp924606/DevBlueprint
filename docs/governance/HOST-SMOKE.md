@@ -10,6 +10,16 @@
 任何一層的 `failed`、`pending`、`skipped`、stale hash 或 `unverified` 都不能換算成 PASS。這些命令只在
 人類明確進行 release audit 時執行，不是日常工作閘門，也不由 Hook、Stop 或自動 follow-up 觸發。
 
+## 公開套件與正式驗收
+
+公開版執行 `python -B -m pytest -p no:cacheprovider tests`。沒有私有證據時，測試會核對驗證器
+能拒絕缺件、損毀和錯誤的來源，並以獨立的測試輸入檢查逐列判讀。這些輸入無正式錄製身分，
+不會寫入發行證據。正式驗收仍須在隔離工作樹以當次四份證據跑完整 audit。
+
+探索使用兩次獨立的 `public-project-catalog/v1` 查詢。只詢問公開專案的契約來源、技能名稱與路徑。
+請求不帶答案。回覆若混入解說、錯誤格式或重複來源，不能證明完整探索。確認主機在無工具情況下
+能辨識目錄後，行為測試仍需核對實際讀取、首次輸出、訊息數及終端結果。
+
 ## 錄製前的隔離與控制
 
 使用獨立 checkout，比對已審核的 Git tree、lock 及工具版本。檢查上層 AGENTS.md、全域
@@ -46,6 +56,7 @@ $env:PYTHONDONTWRITEBYTECODE = "1"
 # 若要求驗收後才能提交，先在原主線的全新複本套用已審查的完整差異。
 # 核對 git write-tree、release.py verify --git 與來源一致，提交後必須再比對。
 # 以下命令均在同一隔離驗收副本執行，四份證據不得加入 Git。
+# 先按文末官方來源更新 release/evidence/host-spec-snapshot.json，record 派工前會驗證。
 python tools/release.py verify
 
 # 1. 僅需獨立診斷時選用。正式錄製已含預檢，無須先跑這行。

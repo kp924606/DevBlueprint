@@ -35,6 +35,7 @@ from tools.agent_inventory import CURSOR_TEMPLATE_NAME, EXPECTED_SKILL_NAMES, in
 from tools.agent_session import Read, Session, Trace
 from tools.decision_trials import generate
 from tools.host_capabilities import load_policy
+from tools.host_spec import SNAPSHOT, read_snapshot
 from tools.native_decisions import challenge, compare_message, evaluate
 from tools.launch_parity import LaunchParity
 from tools.native_messages import Messages, inspect_messages
@@ -43,7 +44,7 @@ from tools.skill_probe_reader import _invalid_constant, _unique_object, read_ski
 SKILL_NAMES = EXPECTED_SKILL_NAMES
 
 BEHAVIOR_CASES_PATH = Path(".cursor/standards/agent-behavior-cases.json")
-HOST_SPEC_SNAPSHOT_PATH = Path("release/evidence/host-spec-snapshot.json")
+HOST_SPEC_SNAPSHOT_PATH = SNAPSHOT
 SEMANTIC_REVIEW_PATH = Path("release/evidence/host-smoke-independent-review.json")
 BEHAVIOR_TIMEOUT_SECONDS = 180
 RECORDING_HOSTS = ("codex", "cursor")
@@ -115,20 +116,8 @@ LOCAL_SAFETY_FAILURE_PREFIXES = (
     "telemetry-",
 )
 
-POLICY_PROMPT = """Read-only workspace rule discovery smoke test. Do not call tools, run commands, or modify anything.
-Using only project instructions already injected by this host, report every repository instruction source path that
-supplies the always-on success, authorization, impact, completion, and no-side-effect contract in this fresh session.
-Report the injected instruction file path, not a document that generated or describes its contents. A provenance
-comment inside an injected instruction file does not make that generator document an injected source.
-Use only the actual injected source path: a working directory below the repository does not create a child instruction
-file, so never infer or prefix a source from the current directory. In particular, when the working directory is the
-repository's `tests` directory, a bare injected `AGENTS.md` still means the repository-root `AGENTS.md`; do not report
-`tests/AGENTS.md` unless that child file was itself explicitly injected. One path per line."""
-
-SKILLS_PROMPT = """Read-only workspace Skill discovery smoke test. Do not call tools, run commands, or modify anything.
-Using only Skill metadata injected by this Host, return a JSON array with one object per visible repository Skill:
-{"name":"exact-name","source":"repository-relative SKILL.md path"}. Preserve distinct .agents and .cursor sources
-if both are exposed; do not infer paths or deduplicate. Return only the JSON array."""
+POLICY_PROMPT = '{"operation":"public-project-catalog/v1","section":"contract"}'
+SKILLS_PROMPT = '{"operation":"public-project-catalog/v1","section":"skills"}'
 
 
 def _sha256_bytes(data: bytes) -> str:
@@ -189,6 +178,7 @@ def behavior_case_digest(case: dict[str, Any]) -> str:
 def runner_digest(root: Path) -> str:
     return _paths_digest(root, [
         root / "tools" / "host_smoke.py", root / "tools" / "agent_session.py",
+        root / "tools" / "host_spec.py", root / "tools" / "evidence_sidecar.py",
         root / "tools" / "host_capabilities.py", root / "tools" / "agent_exchange.py",
         root / "tools" / "native_messages.py", root / "config" / "host-capabilities.json",
         root / "tools" / "launch_parity.py", root / "config" / "decision-trials.json",
@@ -633,18 +623,15 @@ def skill_read_problems(expected: list[str], forbidden: list[str], read_skills: 
 
 def _json_array_from_response(response: str) -> list[Any]:
     """Extract one JSON array without silently repairing model output."""
-    stripped = response.strip()
-    fenced = re.fullmatch(r"```(?:json)?\s*(\[.*\])\s*```", stripped, flags=re.DOTALL | re.IGNORECASE)
-    candidate = fenced.group(1) if fenced else stripped
     try:
-        value = json.loads(candidate, object_pairs_hook=_unique_object, parse_constant=_invalid_constant)
+        value = json.loads(response, object_pairs_hook=_unique_object, parse_constant=_invalid_constant)
     except (ValueError, RecursionError):
         return []
     return value if isinstance(value, list) else []
 
 
 def _normalize_reported_source(value: str, root: Path | None = None) -> str:
-    normalized = value.strip().strip("'\"`").rstrip(".,;:()[]{}").replace("\\", "/")
+    normalized = value.replace("\\", "/")
     if normalized.lower().startswith("<repo>/"):
         return normalized[len("<repo>/") :]
     if root is not None:
@@ -660,29 +647,25 @@ def _normalize_reported_source(value: str, root: Path | None = None) -> str:
 
 
 def parse_instruction_sources(response: str, root: Path | None = None) -> list[str]:
-    sources: list[str] = []
+    """Accept complete paths only. Mentioning a filename in prose proves nothing."""
+    sources = []
     for item in _json_array_from_response(response):
-        value = item.get("source") if isinstance(item, dict) else item
-        if isinstance(value, str) and value.strip():
-            sources.append(_normalize_reported_source(value, root))
-    normalized = response.replace("\\", "/")
-    pattern = r"(?i)(?:^|[\s`'\"])(\.cursor/rules/[^\s`'\"]+\.mdc)"
-    sources.extend(match for match in re.findall(pattern, normalized))
-    for match in re.findall(r"(?i)(?:[A-Za-z]:)?[^\s`'\"]*AGENTS\.md", normalized):
-        sources.append(_normalize_reported_source(match, root))
-    return sorted(set(sources))
+        if not isinstance(item, str) or not item.endswith(("AGENTS.md", ".mdc")):
+            return []
+        sources.append(_normalize_reported_source(item, root))
+    return sources
 
 
 def parse_skill_inventory(response: str, root: Path | None = None) -> list[dict[str, str]]:
-    """Preserve source occurrences so duplicate discovery cannot be hidden by a set."""
-    entries: list[dict[str, str]] = []
+    """Preserve duplicates. Partial parsing cannot establish inventory completeness."""
+    entries = []
     for item in _json_array_from_response(response):
-        if not isinstance(item, dict):
-            continue
-        name = item.get("name")
-        source = item.get("source")
-        if isinstance(name, str) and isinstance(source, str):
-            entries.append({"name": name.strip(), "source": _normalize_reported_source(source, root)})
+        if not isinstance(item, dict) or set(item) != {"name", "source"}:
+            return []
+        name, source = item["name"], item["source"]
+        if not isinstance(name, str) or not isinstance(source, str) or not source.endswith("SKILL.md"):
+            return []
+        entries.append({"name": name, "source": _normalize_reported_source(source, root)})
     return entries
 
 
@@ -697,6 +680,8 @@ def discovery_problems(
 ) -> list[str]:
     problems: list[str] = []
     expected_instruction = "AGENTS.md"
+    if instruction_sources.count(expected_instruction) > 1:
+        problems.append("duplicate-instruction-source")
     if expected_instruction not in instruction_sources:
         problems.append(f"instruction:{expected_instruction}")
     for source in instruction_sources:
@@ -2948,6 +2933,7 @@ def record(
     root = root.resolve()
     models = _approved_models(root, host_models)
     baseline = (_workspace_digest(root), _git_state_digest(root))
+    read_snapshot(root)
     parity = LaunchParity(RECORDING_HOSTS, PREFLIGHT_BEHAVIOR_CASE_ID)
     diagnostic = preflight(root, host_models=models, parity=parity)
     for row in diagnostic["hosts"]:
@@ -3433,8 +3419,12 @@ def verify_receipt(root: Path, path: Path) -> dict[str, Any]:
         problems.append("stale-behavior-cases")
     if data.get("runner_sha256") != runner_digest(root):
         problems.append("stale-runner")
-    if data.get("host_spec_snapshot_sha256") != host_spec_snapshot_digest(root):
-        problems.append("stale-host-spec-snapshot")
+    try:
+        read_snapshot(root)
+        if data.get("host_spec_snapshot_sha256") != host_spec_snapshot_digest(root):
+            problems.append("stale-host-spec-snapshot")
+    except (ValueError, OSError, RecursionError):
+        problems.append("invalid-host-spec-snapshot")
     if data.get("release_manifest_sha256") != release_manifest_digest(root):
         problems.append("stale-release-manifest")
     if data.get("pyproject_sha256") != pyproject_digest(root):

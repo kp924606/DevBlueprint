@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from tools.audit import _cursor_rule_problems, _release_disposition, audit
+from tools.evidence_sidecar import CANONICAL_EVIDENCE_FILES
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -74,49 +75,90 @@ def test_any_mandatory_release_gate_blocks_master_status():
     assert status == "release-candidate"
 
 
+def _assert_incomplete_evidence_rejected(report):
+    runtime = report["checks"]["inheritance_package_validation"]["details"]["runtime_checks"]
+    assert runtime["deterministic_package"] and runtime["clean_lock"], runtime
+    assert runtime["local_bootstrap"]["status"] == "passed", runtime
+    assert runtime["suite_status"] == "blocked"
+    assert not runtime["bootstrap_success"] and not runtime["bootstrap_guards"]
+    assert not runtime["clean_core_tests"]
+    assert report["release_eligible"] is False
+    assert report["status"] != "master-baseline"
+    assert {"clean-core-tests", "release-evidence-stable"} <= set(report["release_blockers"])
+    return runtime["diagnostic"]
+
+
+@pytest.mark.parametrize("invalid", ["malformed", "directory", "unreadable"])
+def test_partial_invalid_evidence_cannot_qualify_public_zip(clean_release, invalid, monkeypatch):
+    receipt = clean_release / "release/evidence/host-smoke.json"
+    if invalid == "directory":
+        receipt.mkdir()
+    elif invalid == "unreadable":
+        receipt.touch()
+        original_open = Path.open
+
+        def deny_receipt(path, *args, **kwargs):
+            if path == receipt:
+                raise PermissionError("cannot read host-smoke.json")
+            return original_open(path, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "open", deny_receipt)
+    else:
+        receipt.write_bytes(b"not JSON")
+    report = audit(clean_release)
+    diagnostic = _assert_incomplete_evidence_rejected(report)
+    assert report["host_smoke"]["ok"] is False
+    assert "host-smoke-receipt" in report["release_blockers"]
+    if invalid == "directory":
+        assert f"evidence path is not a regular file: {receipt}" in diagnostic
+    elif invalid == "unreadable":
+        assert diagnostic == "PermissionError: cannot read host-smoke.json"
+    else:
+        assert "invalid-receipt-json" in report["host_smoke"]["problems"]
+        assert "missing evidence file" in diagnostic and "host-spec-snapshot.json" in diagnostic
+
+
 def test_artifact_readiness_is_at_least_99():
+    missing = [name for name in CANONICAL_EVIDENCE_FILES if not os.path.lexists(ROOT / name)]
     if os.environ.get("DEVBLUEPRINT_AUDIT_CLEAN_COPY") == "1" or os.environ.get("SAMPLEV3_AUDIT_CLEAN_COPY") == "1":
         # The release audit invokes the entire clean-copy test suite.  Avoid
         # recursively launching another audit from inside that suite while
         # still checking the lock and project safety invariants here.
         from tools.release import verify_lock
 
+        assert not missing, f"formal audit copy lacks evidence: {missing}"
         assert verify_lock(ROOT)["ok"]
         assert not (ROOT / ".cursor" / "hooks.json").exists()
         assert not (ROOT / ".codex" / "hooks.json").exists()
         return
     report = audit(ROOT)
     runtime = report["checks"]["inheritance_package_validation"]["details"]["runtime_checks"]
-    assert runtime["bootstrap_success"], runtime
-    assert runtime["bootstrap_guards"], runtime
     assert report["critical_failures"] == []
     assert sum(item["max"] for item in report["checks"].values()) == 100
-    assert report["score"] >= 99, report
     assert report["score"] <= report["maximum"]
-    assert report["status"] == "master-baseline"
     assert report["behavioral_score"] == "insufficient-evidence"
+    if missing:
+        diagnostic = _assert_incomplete_evidence_rejected(report)
+        assert diagnostic == f"FileNotFoundError: missing evidence file: {ROOT / missing[0]}"
+        if len(missing) == len(CANONICAL_EVIDENCE_FILES):
+            assert "missing-receipt" in report["host_smoke"]["problems"]
+            assert {"host-smoke-receipt", "independent-asset-review"} <= set(report["release_blockers"])
+        return
+    assert runtime["bootstrap_success"], runtime
+    assert runtime["bootstrap_guards"], runtime
+    assert runtime["clean_core_tests"] and runtime["suite_status"] == "passed", runtime
+    assert runtime["clean_test_count"] > 0 and runtime["clean_test_skipped"] == 0
+    assert report["score"] >= 99, report
+    assert report["status"] == "master-baseline"
+    assert report["release_eligible"] is True and report["release_blockers"] == []
 
 
 @pytest.mark.parametrize("score", [99, 100])
-def test_artifact_excellence_accepts_99_without_relaxing_release_gates(monkeypatch, score):
-    monkeypatch.delenv("DEVBLUEPRINT_AUDIT_CLEAN_COPY", raising=False)
+def test_artifact_excellence_accepts_99_without_relaxing_release_gates(score):
     eligible, blockers, status = _release_disposition(score, [], clean_core_tests=True)
     assert eligible and not blockers and status == "master-baseline"
-    report = {
-        "checks": {
-            "inheritance_package_validation": {
-                "max": 100,
-                "details": {"runtime_checks": {"bootstrap_success": True, "bootstrap_guards": True}},
-            },
-        },
-        "critical_failures": [],
-        "score": score,
-        "maximum": 100,
-        "status": status,
-        "behavioral_score": "insufficient-evidence",
-    }
-    monkeypatch.setitem(test_artifact_readiness_is_at_least_99.__globals__, "audit", lambda root: report)
-    test_artifact_readiness_is_at_least_99()
+    eligible, blockers, status = _release_disposition(score, [], clean_core_tests=False)
+    assert not eligible and blockers == ["clean-core-tests"] and status == "release-candidate"
 
 
 @pytest.mark.parametrize(

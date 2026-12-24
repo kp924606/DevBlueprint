@@ -1,6 +1,9 @@
 import json
 import hashlib
+import os
 from pathlib import Path
+
+import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -101,7 +104,14 @@ def test_behavior_prompts_do_not_coach_the_previous_failed_obligations():
 
 
 def test_host_spec_snapshot_is_official_scoped_and_has_refresh_policy():
-    snapshot = json.loads((ROOT / "release" / "evidence" / "host-spec-snapshot.json").read_text(encoding="utf-8"))
+    from tools.host_spec import SNAPSHOT, read_snapshot
+
+    if not os.path.lexists(ROOT / SNAPSHOT):
+        with pytest.raises(FileNotFoundError, match=r"host-spec-snapshot\.json"):
+            read_snapshot(ROOT)
+        assert not any(os.environ.get(key) == "1" for key in ("DEVBLUEPRINT_AUDIT_CLEAN_COPY", "SAMPLEV3_AUDIT_CLEAN_COPY"))
+        return
+    snapshot = read_snapshot(ROOT)
     assert snapshot["schema_version"] == 3
     assert snapshot["retrieved_at"]
     assert snapshot["refresh_policy"]["on_every_base_release"] is True

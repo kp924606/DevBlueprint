@@ -141,7 +141,7 @@ def test_release_lock_matches_current_artifact():
 
 
 def test_deterministic_clean_package_and_clean_copy_verification(tmp_path):
-    from tools.evidence_sidecar import materialize_evidence
+    from tools.evidence_sidecar import CANONICAL_EVIDENCE_FILES, materialize_evidence
 
     first = build_package(ROOT, tmp_path / "first.zip")
     second = build_package(ROOT, tmp_path / "second.zip")
@@ -157,10 +157,22 @@ def test_deterministic_clean_package_and_clean_copy_verification(tmp_path):
         clean = tmp_path / "clean"
         archive.extractall(clean)
     assert verify_lock(clean)["ok"]
-    # Match audit: ZIP omits receipts; copy verified regular evidence from the
-    # acceptance worktree into the clean copy before nested regressions.
-    materialize_evidence(ROOT, clean)
-    if os.environ.get("DEVBLUEPRINT_AUDIT_CLEAN_COPY") == "1" or os.environ.get("SAMPLEV3_AUDIT_CLEAN_COPY") == "1":
+    # The public ZIP must never serve as its own source of release evidence.
+    with pytest.raises(FileNotFoundError, match="missing evidence file"):
+        materialize_evidence(clean, tmp_path)
+    in_audit = os.environ.get("DEVBLUEPRINT_AUDIT_CLEAN_COPY") == "1" or os.environ.get("SAMPLEV3_AUDIT_CLEAN_COPY") == "1"
+    missing = [name for name in CANONICAL_EVIDENCE_FILES if not os.path.lexists(ROOT / name)]
+    if missing:
+        with pytest.raises(FileNotFoundError) as error:
+            materialize_evidence(ROOT, clean)
+        assert str(error.value) == f"missing evidence file: {ROOT / missing[0]}"
+        assert not any(os.path.lexists(clean / name) for name in CANONICAL_EVIDENCE_FILES)
+        assert not in_audit, f"formal audit copy lacks evidence: {missing}"
+    else:
+        assert materialize_evidence(ROOT, clean) == list(CANONICAL_EVIDENCE_FILES)
+        for name in CANONICAL_EVIDENCE_FILES:
+            assert _sha256(ROOT / name) == _sha256(clean / name)
+    if in_audit:
         # The audit is already running every current test module in its
         # extracted release. Keep all package assertions above, without
         # launching the same Host regressions again from that full suite.

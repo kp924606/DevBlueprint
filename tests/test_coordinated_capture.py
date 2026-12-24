@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def coordinate(monkeypatch, *, ready=True, drift=False, successful=True, skip=False):
     actions = []
+    monkeypatch.setattr(h, "read_snapshot", lambda _: {})
     for method in ("_workspace_digest", "_git_state_digest"):
         monkeypatch.setattr(h, method, lambda _: "unchanged")
 
