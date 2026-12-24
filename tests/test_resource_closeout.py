@@ -1,15 +1,23 @@
+import socket
+import sqlite3
 import subprocess
 import sys
+import time
+from contextlib import closing
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from tools.resource_closeout import (
     CloseoutError,
+    IdleObservation,
     Inventory,
+    ReleaseReceipt,
     ResourceRef,
     ResourceScope,
     reconcile_resources,
+    reclaim_idle_reservation,
     run_with_closeout,
 )
 
@@ -210,8 +218,6 @@ def test_closeout_failure_keeps_the_original_work_exception_as_cause():
 
 
 def test_reservation_is_last_and_lost_reply_needs_the_original_receipt():
-    from tools.resource_closeout import ReleaseReceipt
-
     slot = ResourceRef("capacity", "allocation-9")
     live = [slot, FIRST]
     calls = []
@@ -248,8 +254,6 @@ def test_reservation_is_last_and_lost_reply_needs_the_original_receipt():
 
 
 def test_unbound_reservation_requires_authoritative_discovery():
-    from tools.resource_closeout import ReleaseReceipt
-
     live = [SECOND]
     released = []
 
@@ -282,3 +286,108 @@ def test_missing_slot_cannot_authorize_cleanup_of_a_restarted_service():
             release=lambda *args: pytest.fail("unexpected write"),
             reservation=SECOND, read_receipt=lambda *args: None,
         )
+
+
+def test_idle_recovery_rejects_stale_or_changed_evidence():
+    now = datetime.now(UTC)
+    current = IdleObservation(Inventory(SCOPE, (SECOND,), True), "revision-1", now, True)
+    first = replace(current, observed_at=now - timedelta(seconds=30))
+    for changed in (
+        replace(current, revision="restarted"),
+        replace(current, observed_at=now - timedelta(seconds=8)),
+        replace(current, observed_at=now + timedelta(seconds=2)),
+        replace(current, observed_at=now.replace(tzinfo=None)),
+        replace(current, idle=False),
+        replace(current, inventory=Inventory(SCOPE, (SECOND,), False)),
+        replace(current, inventory=Inventory(SCOPE, (SECOND, FIRST), True)),
+        replace(current, inventory=Inventory(replace(SCOPE, owner="peer"), (SECOND,), True)),
+    ):
+        with pytest.raises(CloseoutError):
+            reclaim_idle_reservation(
+                SCOPE, SECOND, first=first, observe=lambda _: changed,
+                release_if_idle=lambda *args: pytest.fail("unsafe release"),
+                read_receipt=lambda *args: None, clock=lambda: now,
+                min_idle=timedelta(seconds=29), max_age=timedelta(seconds=5),
+            )
+
+
+@pytest.mark.parametrize("age", [29, 36])
+def test_idle_confirmation_rejects_early_and_overdue_checks(age):
+    now = datetime.now(UTC)
+    current = IdleObservation(Inventory(SCOPE, (SECOND,), True), "same", now, True)
+    with pytest.raises(CloseoutError, match="interval"):
+        reclaim_idle_reservation(
+            SCOPE, SECOND, first=replace(current, observed_at=now - timedelta(seconds=age)),
+            observe=lambda _: current, clock=lambda: now,
+            release_if_idle=lambda *args: pytest.fail("outside observation window"),
+            read_receipt=lambda *args: None,
+            min_idle=timedelta(seconds=30), max_age=timedelta(seconds=5),
+        )
+
+
+def test_recovery_agent_reclaims_unused_loopback_lease_and_peer_reuses_it(tmp_path):
+    db = tmp_path / "allocations.sqlite"
+    with closing(sqlite3.connect(db)) as owner, closing(sqlite3.connect(db)) as recovery, \
+         socket.socket() as server, socket.socket() as peer:
+        server.bind(("127.0.0.1", 0))
+        server.listen()
+        endpoint = server.getsockname()
+        scope = replace(SCOPE, endpoint=str(endpoint))
+        with owner:
+            owner.execute("CREATE TABLE holds(id TEXT PRIMARY KEY, revision INTEGER, state TEXT)")
+            owner.execute("INSERT INTO holds VALUES (?, 1, 'held')", (SECOND.identity,))
+
+        def observe(owned):
+            revision, state = recovery.execute("SELECT revision,state FROM holds").fetchone()
+            with socket.socket() as probe:
+                try:
+                    probe.bind(endpoint)
+                except OSError:
+                    return IdleObservation(Inventory(owned, (SECOND, FIRST), True), str(revision),
+                                           datetime.now(UTC), False)
+            entries = (SECOND,) if state == "held" else ()
+            return IdleObservation(Inventory(owned, entries, True), str(revision), datetime.now(UTC), True)
+
+        def release(owned, ref, revision):
+            assert (owned, ref) == (scope, SECOND)
+            with socket.socket() as guard, recovery:
+                guard.bind(endpoint)
+                changed = recovery.execute(
+                    "UPDATE holds SET state='released' WHERE id=? AND revision=? AND state='held'",
+                    (ref.identity, revision),
+                )
+                if changed.rowcount != 1:
+                    raise CloseoutError("Lease changed")
+
+        def receipt(owned, ref):
+            state, = owner.execute("SELECT state FROM holds WHERE id=?", (ref.identity,)).fetchone()
+            return ReleaseReceipt(owned, ref, state)
+
+        def reclaim(prior, write, read=receipt):
+            time.sleep(0.005)
+            return reclaim_idle_reservation(
+                scope, SECOND, first=prior, observe=observe, release_if_idle=write,
+                read_receipt=read, min_idle=timedelta(milliseconds=1),
+                max_age=timedelta(seconds=30), clock=lambda: datetime.now(UTC),
+            )
+
+        def race(owned, ref, revision):
+            with owner:
+                owner.execute("UPDATE holds SET revision=revision+1 WHERE id=?", (ref.identity,))
+            release(owned, ref, revision)
+
+        with pytest.raises(CloseoutError):
+            reclaim(observe(scope), lambda *args: pytest.fail("active listener"))
+        server.close()
+        with pytest.raises(CloseoutError, match="revision changed") as stopped:
+            reclaim(observe(scope), race)
+        assert str(stopped.value.__cause__) == "Lease changed"
+        assert receipt(scope, SECOND).state == "held"
+        prior = observe(scope)
+        with pytest.raises(CloseoutError, match="unconfirmed"):
+            reclaim(prior, release, lambda *args: None)
+        result = reclaim(prior, lambda *args: pytest.fail("duplicate release"))
+        assert result == Inventory(scope, (), True)
+        peer.bind(endpoint)
+        peer.listen()
+        assert peer.getsockname() == endpoint

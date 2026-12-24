@@ -139,4 +139,44 @@ host transaction. Cancel only the unchanged empty hold and record one
 durable receipt. If ownership or state is uncertain, preserve the hold
 and use another compatible resource when available.
 
+## Recover an idle reservation from another worker
+
+A trusted recovery worker may return an unused allocation under the host's
+recovery policy. Keep the original owner's scope and unique allocation ID.
+An expired timer is a reason to inspect the allocation. It grants no release
+authority. Use this operation only for an empty reservation.
+
+Have the adapter return `IdleObservation(inventory, revision, observed_at, idle)`.
+Set `idle=True` only after checking the full scope for work in progress,
+supervisors, listeners, dependents, handoffs and retention. Protect live and
+unknown states. The revision must change on every use, renewal, transfer,
+restart or retention change, even if the resource is idle again by the next
+probe. Use one trusted clock with a UTC offset for all observations.
+
+Save the first idle observation. Keep working elsewhere while the configured
+idle interval elapses. Then call the optional helper.
+
+```python
+from tools.resource_closeout import reclaim_idle_reservation
+
+
+def recover(scope, slot, first, host, policy):
+    return reclaim_idle_reservation(
+        scope, slot, first=first, observe=host.observe_idle,
+        release_if_idle=host.release_if_idle, read_receipt=host.current_receipt,
+        min_idle=policy.min_idle, max_age=policy.max_probe_age, clock=host.now,
+    )
+```
+
+Both durations are positive `timedelta` values. The helper requests a fresh
+observation and allows at most `max_age` beyond the idle interval. Restart
+observation if the window is missed or the revision changes.
+Inside `release_if_idle(scope, slot, revision)`, atomically check the current
+worker's authority, exact allocation, revision and continued inactivity.
+Release only that hold and record its receipt. Never stop a service or delete
+retained data through this callback. Return an empty, complete inventory for
+the retired allocation on the next probe. Reuse capacity only after the
+independent receipt check succeeds. A retry with the original identity skips
+the write if the hold is already absent.
+
 See [workspace operations](WORKSPACE.md) for capacity and Git isolation.

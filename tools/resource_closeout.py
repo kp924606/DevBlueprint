@@ -2,6 +2,7 @@
 
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from typing import TypeVar
 
@@ -24,6 +25,16 @@ class Inventory:
     scope: ResourceScope
     resources: tuple[ResourceRef, ...]
     complete: bool
+
+
+@dataclass(frozen=True)
+class IdleObservation:
+    """The host changes revision on any use, restart, transfer or retention change."""
+
+    inventory: Inventory
+    revision: str
+    observed_at: datetime
+    idle: bool
 
 
 @dataclass(frozen=True)
@@ -130,3 +141,58 @@ def reconcile_resources(
         if type(receipt) is not ReleaseReceipt or receipt != ReleaseReceipt(scope, reservation, "released"):
             raise CloseoutError("Reservation release is unconfirmed")
     return snapshot
+
+
+def reclaim_idle_reservation(
+    scope: ResourceScope,
+    reservation: ResourceRef,
+    *,
+    first: IdleObservation,
+    observe: Callable[[ResourceScope], IdleObservation],
+    release_if_idle: Callable[[ResourceScope, ResourceRef, str], None],
+    read_receipt: Callable[[ResourceScope, ResourceRef], ReleaseReceipt | None],
+    min_idle: timedelta,
+    max_age: timedelta,
+    clock: Callable[[], datetime],
+) -> Inventory:
+    """Recover only an unchanged, empty reservation under host recovery authority.
+
+    The adapter must atomically verify scope, revision, current authority and
+    continued inactivity before releasing. It must never stop a live resource.
+    """
+    if any(not isinstance(t, timedelta) or t <= timedelta() for t in (min_idle, max_age)):
+        raise CloseoutError("Require a positive idle interval and observation age limit")
+
+    def instant(value: datetime) -> datetime:
+        if not isinstance(value, datetime) or value.utcoffset() is None:
+            raise CloseoutError("Require a time with UTC offset")
+        return value.astimezone(UTC)
+
+    def checked(sample: IdleObservation) -> datetime:
+        if (not isinstance(sample, IdleObservation) or sample.idle is not True
+                or not _nonblank(sample.revision) or not isinstance(sample.inventory, Inventory)
+                or sample.inventory.scope != scope or sample.inventory.complete is not True):
+            raise CloseoutError("Require a complete idle observation of the original scope")
+        return instant(sample.observed_at)
+
+    start = checked(first)
+    if first.inventory.resources != (reservation,):
+        raise CloseoutError("Only a reservation without dependents may be reclaimed")
+
+    def inventory(owned: ResourceScope) -> Inventory:
+        requested_at = instant(clock())
+        current = observe(owned)
+        stamp = checked(current)
+        now = instant(clock())
+        if not requested_at <= stamp <= now or now - stamp > max_age:
+            raise CloseoutError("Stale or future observation")
+        if current.inventory.resources:
+            if current.revision != first.revision or stamp - start < min_idle or now - start - min_idle > max_age:
+                raise CloseoutError("Idle interval or revision changed, observe again")
+        return current.inventory
+
+    return reconcile_resources(
+        scope, (reservation,), observe=inventory,
+        release=lambda owned, ref: release_if_idle(owned, ref, first.revision),
+        reservation=reservation, read_receipt=read_receipt,
+    )

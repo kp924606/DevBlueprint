@@ -82,6 +82,104 @@ actual endpoint and bind exclusively before use. If another process won the
 port, leave it running. After confirming no launch and withdrawing only your
 own unused hold, try another choice. Reconcile an uncertain launch first.
 
+## Split a demand across checkouts
+
+Use [plan_claim](../../tools/workspace.py) in the transaction that owns the
+complete set of occupied keys. Each worker has its own authenticated grant,
+even when they share a demand. Use a unique attempt key for each worker.
+
+```python
+from tools.workspace import plan_claim
+
+def plan(root, occupied):
+    return plan_claim(root, "catalog", ["src/list.py", "tests/test_list.py"],
+                      shared=["database/catalog"], held=occupied, allow_partial=True)
+```
+
+Supply the absolute physical Git checkout root and repository-relative file
+names. The checkout identity is local to one machine. Each file and delivery
+belongs to one checkout. Include canonical shared keys for external writes.
+Provide every conflicting read, write and earlier claim in `held`. Persist
+exactly `writes` and edit only `ready` after the grant succeeds. Omit
+`allow_partial` for atomic work. A busy shared key always blocks the bundle.
+Recheck physical identity and permissions before writing. A plan is a snapshot.
+
+Use the same scheduler and key conventions for all hosts. A host on a different
+machine needs a common mapping for shared storage. Do not infer ownership from
+a matching demand name. Keep separate source commits and receipts. Resolve
+overlapping lines when building the integration candidate, then verify both
+workers' outcomes.
+
+## Dispatch a queue
+
+[dispatch](../../tools/scheduling.py) visits all tickets in arrival order.
+The caller supplies one coherent sample and commits the returned grants and
+remaining queue atomically. A startup costs only the part of its peak still
+absent from measured usage. In this example the machine reports eight free
+memory units, two of the first job's four units are already visible, and
+one unit is held back for the host.
+
+```python
+from datetime import UTC, datetime, timedelta
+from tools.scheduling import Measurement, Ticket, dispatch
+from tools.workspace import Bundle, Reservation
+
+now = datetime.now(UTC)
+deadline = now + timedelta(minutes=2)
+def build(name):
+    return Bundle(Reservation(name, {"ram": 4}, deadline), writes=frozenset({name}))
+
+batch = dispatch(
+    [Ticket((build("second"),)), Ticket((build("third"),))],
+    Measurement(now, {"ram": 8}, visible={"first": {"ram": 2}}),
+    now=now, max_age=timedelta(seconds=5), starting=[build("first")], headroom={"ram": 1},
+)
+assert [d.action for d in batch.decisions] == ["reserve", "wait"]
+assert batch.decisions[1].deficits == {"ram": 3}
+```
+
+Choose time limits and units from the host policy. Attribute visible usage
+only to an independently identified run and only once. Omit uncertain credits.
+Use `pending` for unstarted holds, `starting` for starts or uncertain launches,
+and `active` once the full cost is reflected. Give cancelled keys to
+`cancelled`. Withdraw only verified unstarted holds. Use
+[observed recovery](RESOURCE-LIFECYCLE.md) for interrupted starts.
+
+Keep `batch.waiting` intact ahead of new arrivals. A later grant may use
+spare capacity once. Subsequent rounds protect the earlier ticket's short
+dimensions even across bottleneck changes until it runs, expires or is cancelled.
+A disjoint job can still run. A `conflict` names blocking attempt keys.
+`capacity` reports available units after reservations, requested units,
+deficits and known holds. `unmeasured` and `stale` require a fresh probe.
+No action permits exceeding the measured budget.
+
+For automatic retries call `serve(tickets, step=step, changes=wait_for_change,
+poll_seconds=interval, notices=notices)`. The host's `step` reads a fresh
+sample, calls `dispatch`, commits the result and hands independent grants to
+workers. It returns the batch. Outside the lock, `changes(seconds)` waits
+until the next event or the supplied timeout. The host can consume the
+`SimpleQueue` notices asynchronously. Show the first wait, the limiting
+resource, the retry interval and a cancellation option. Continue safe work
+and retry without waiting for a reply. A timeout ends that attempt. Never
+treat silence as approval to revoke another worker's grant.
+
+## Borrow a live resource first
+
+Before requesting a new instance for a read, call
+[read_existing](../../tools/shared_read.py) with candidate endpoint IDs,
+`lease` and `inspect`. The host supplies an authorized, nonblocking read
+lease covering the whole operation. Charge its incremental cost. Yield
+`False` for busy endpoints and return `None` for unavailable ones.
+
+The probe must establish endpoint, run identity and health. Report a revision
+only after checking the actual running version and clean sources. With
+`revision` and `read`, only a matching stable instance may serve the
+read-only callback. With neither, the call checks health and returns only a
+run ID. This cannot certify a revision. Recheck the caller's revision before
+accepting a product result. A changed instance invalidates the result.
+Do not replay a started operation or stop a borrowed instance. Use an
+isolated environment for writes or incompatible data.
+
 ## Review an isolated Git candidate
 
 1. Give concurrent writers separate checkouts or serialize shared edits.

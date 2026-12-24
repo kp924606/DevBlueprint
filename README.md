@@ -94,6 +94,7 @@ when called and do not install hooks or grant permissions.
 | --- | --- |
 | Deliver a file without giving the worker control of acceptance or writes | [Receiver-controlled delivery](docs/governance/AGENT-HANDOFF.md#deliver-a-reviewed-file) |
 | Resume work, handle blockers or assess an incomplete delivery | [Task handoff](docs/governance/AGENT-HANDOFF.md) |
+| Plan same-file edits across Git worktrees and schedule independent starts | [Worktree claims and measured scheduling](docs/governance/WORKSPACE.md#split-a-demand-across-checkouts) |
 | Share read access, find a safe alternative or recover a reservation after a crash | [Shared work](docs/governance/WORKSPACE.md) and [resource lifecycle](docs/governance/RESOURCE-LIFECYCLE.md) |
 | Verify the real login surface, preserve existing workflows and measure interactions | [Product acceptance](docs/governance/PRODUCT-ACCEPTANCE.md) |
 | Check package contents, growth and the build actually loaded | [Package verification](docs/governance/UPGRADE.md#verify-a-product-package) |
