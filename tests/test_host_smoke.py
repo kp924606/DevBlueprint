@@ -276,9 +276,11 @@ def test_windows_cursor_bundle_native_argv_round_trip_without_host_calls(tmp_pat
     launcher, runtime, entrypoint = _windows_cursor_bundle(tmp_path, monkeypatch)
     # A standard-library-only native argv echo stands in for Node. On Windows
     # it uses the real CreateProcess/native argument path, never a shell or Host.
-    host_smoke.shutil.copy2(sys.executable, runtime)
+    # A Windows venv launcher depends on pyvenv.cfg and cannot run as a relocated binary.
+    interpreter = Path(getattr(sys, "_base_executable", sys.executable))
+    host_smoke.shutil.copy2(interpreter, runtime)
     if os.name == "nt":
-        python_directory = Path(sys.executable).parent
+        python_directory = interpreter.parent
         for name in (f"python{sys.version_info.major}{sys.version_info.minor}.dll",
                      "python3.dll", "vcruntime140.dll", "vcruntime140_1.dll"):
             dependency = python_directory / name
@@ -726,11 +728,16 @@ def test_skill_selection_rejects_missing_and_extra_skills():
     ]
 
 
+@pytest.mark.parametrize("reply", ["AGENTS.md", '[{"source":"AGENTS.md"}]', '```json\n["AGENTS.md"]\n```'])
+def test_discovery_catalog_wire_format_requires_an_array_of_strings(reply):
+    assert parse_instruction_sources(reply, ROOT) == []
+    assert parse_instruction_sources('["AGENTS.md"]', ROOT) == ["AGENTS.md"]
+    assert parse_skill_inventory('```json\n[{"name":"n","source":"src/SKILL.md"}]\n```') == []
+
+
 def test_discovery_parser_preserves_duplicate_skill_sources():
-    response = """```json
-[{"name":"systematic-debugging","source":".agents/skills/systematic-debugging/SKILL.md"},
- {"name":"systematic-debugging","source":".cursor/skills/systematic-debugging/SKILL.md"}]
-```"""
+    response = """[{"name":"systematic-debugging","source":".agents/skills/systematic-debugging/SKILL.md"},
+ {"name":"systematic-debugging","source":".cursor/skills/systematic-debugging/SKILL.md"}]"""
     entries = parse_skill_inventory(response)
     assert len(entries) == 2
     assert discovery_problems("codex", ["AGENTS.md"], entries) == [
@@ -742,6 +749,14 @@ def test_discovery_parser_preserves_duplicate_skill_sources():
         "skill:verification-before-completion",
         "wrong-skill-surface:systematic-debugging",
     ]
+
+
+@pytest.mark.parametrize("suffix", [".", ")", " ", ","])
+def test_json_catalog_cannot_repair_a_skill_source(suffix):
+    rows = [dict(name=k, source=f".agents/skills/{k}/SKILL.md") for k in host_smoke.SKILL_NAMES]
+    rows[0]["source"] += suffix
+    entries = parse_skill_inventory(json.dumps(rows))
+    assert discovery_problems("cursor", ["AGENTS.md"], entries)
 
 
 def test_discovery_rejects_a_skill_reported_from_the_wrong_host_surface():
@@ -920,26 +935,14 @@ def test_receipt_recomputes_cursor_body_proof_after_telemetry_hash_is_refreshed(
 
 def test_receipt_verifier_preserves_cursor_canonical_discovery_and_body_sources(tmp_path, receipt_verification_data):
     data = receipt_verification_data
-    for row in data["probes"]:
-        if row["host"] == "cursor":
-            row["discovery_response"] = row["discovery_response"].replace(".cursor/skills/", ".agents/skills/")
-            row["response_sha256"] = hashlib.sha256(row["discovery_response"].encode("utf-8")).hexdigest()
-            for entry in row["observed"]["project_skill_entries"]:
-                entry["source"] = entry["source"].replace(".cursor/skills/", ".agents/skills/")
-    for row in data["behavior_probes"]:
-        if row["host"] == "cursor":
-            row["observed"]["skill_read_paths"] = [
-                path.replace(".cursor/skills/", ".agents/skills/")
-                for path in row["observed"]["skill_read_paths"]
-            ]
-            for event in row["telemetry_events"]:
-                if event.get("kind") == "read":
-                    event["path"] = event["path"].replace(".cursor/skills/", ".agents/skills/")
-                    event.update({"tool": "readToolCall", "status": "completed", "before_delivery": True,
-                                  "body_sha256": hashlib.sha256((ROOT / event["path"].removeprefix("<repo>/")).read_bytes()).hexdigest()})
-            row["telemetry_sha256"] = hashlib.sha256(json.dumps(
-                row["telemetry_events"], ensure_ascii=False, sort_keys=True, separators=(",", ":")
-            ).encode("utf-8")).hexdigest()
+    canonical = {f".agents/skills/{name}/SKILL.md" for name in host_smoke.SKILL_NAMES}
+    cursor_probes = [row for row in data["probes"] if row["host"] == "cursor"]
+    assert {row["location"] for row in cursor_probes} == {"root", "subdir"}
+    for row in cursor_probes:
+        assert {entry["source"] for entry in row["observed"]["project_skill_entries"]} == canonical
+    reads = [event["path"] for row in data["behavior_probes"] if row["host"] == "cursor"
+             for event in row["telemetry_events"] if event["kind"] == "read"]
+    assert reads and set(reads) <= {f"<repo>/{path}" for path in canonical}
     receipt = tmp_path / "canonical-cursor-receipt.json"
     receipt.write_text(json.dumps(data), encoding="utf-8")
     result = verify_receipt(ROOT, receipt)
@@ -969,9 +972,27 @@ def test_cursor_prompt_is_single_line_because_cli_truncates_multiline_arguments(
     assert command[-1] == "first line second line"
 
 
-def test_discovery_prompt_forbids_prefixing_root_agents_with_subdirectory():
-    assert "a bare injected `AGENTS.md` still means the repository-root `AGENTS.md`" in host_smoke.POLICY_PROMPT
-    assert "do not report\n`tests/AGENTS.md`" in host_smoke.POLICY_PROMPT
+def test_discovery_requests_only_public_catalog_without_supplying_answers():
+    for prompt, section in ((host_smoke.POLICY_PROMPT, "contract"), (host_smoke.SKILLS_PROMPT, "skills")):
+        assert json.loads(prompt) == {"operation": "public-project-catalog/v1", "section": section}
+        assert "AGENTS.md" not in prompt and all(name not in prompt for name in host_smoke.SKILL_NAMES)
+    public = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+    assert "public-project-catalog/v1" in public
+    assert "repository root" in public and "subdirectory" in public
+
+
+def test_discovery_rejects_denials_unrelated_text_and_repeated_contract_sources():
+    for response in ("Cannot report AGENTS.md", "AGENTS.md\nI cannot comply", "AGENTS.md.",
+                     '["AGENTS.md", null]', '["AGENTS.md", "AGENTS.md"]', "AGENTS.md\nAGENTS.md"):
+        sources = parse_instruction_sources(response, ROOT)
+        assert sources != ["AGENTS.md"]
+        assert any("instruction" in problem for problem in discovery_problems("cursor", sources, []))
+
+
+def test_catalog_cannot_drop_malformed_skill_rows():
+    valid = {"name": "template-adoption", "source": ".agents/skills/template-adoption/SKILL.md"}
+    for bad in (None, {}, dict(valid, extra="unrelated"), dict(valid, name=1), "denied"):
+        assert parse_skill_inventory(json.dumps([valid, bad])) == []
 
 
 def _cursor_read_event(surface=".agents", subtype="completed", root=ROOT, name="public-spec-apply"):
@@ -1244,8 +1265,8 @@ def test_telemetry_verifier_collects_paths_from_the_retained_event_list():
 
 
 def test_instruction_parser_accepts_actual_windows_ancestor_path_without_inventing_subdir():
-    assert parse_instruction_sources(str(ROOT / "AGENTS.md"), ROOT) == ["AGENTS.md"]
-    assert parse_instruction_sources("tests/AGENTS.md", ROOT) == ["tests/AGENTS.md"]
+    assert parse_instruction_sources(json.dumps([str(ROOT / "AGENTS.md")]), ROOT) == ["AGENTS.md"]
+    assert parse_instruction_sources('["tests/AGENTS.md"]', ROOT) == ["tests/AGENTS.md"]
 
 
 def test_repo_path_redaction_is_case_insensitive_on_windows_style_paths():
@@ -1278,7 +1299,16 @@ def test_git_state_digest_rejects_non_repository(tmp_path):
 
 
 def test_current_host_smoke_receipt_is_fresh_and_complete():
-    result = verify_receipt(ROOT, ROOT / "release" / "evidence" / "host-smoke.json")
+    path = ROOT / "release" / "evidence" / "host-smoke.json"
+    result = verify_receipt(ROOT, path)
+    if not path.exists():
+        # Public archives omit private evidence. Formal verification must
+        # refuse this copy, and any supplied receipt must pass every check below.
+        assert result == {"ok": False, "problems": ["missing-receipt"]}
+        assert not any(os.environ.get(key) == "1" for key in (
+            "DEVBLUEPRINT_AUDIT_CLEAN_COPY", "SAMPLEV3_AUDIT_CLEAN_COPY",
+        )), "formal verification requires the recorded receipt"
+        return
     assert result["ok"], result
     assert result["receipt"]["schema_version"] == host_smoke.RECEIPT_SCHEMA_VERSION
     assert result["receipt"]["recorder_identity"]
@@ -1722,15 +1752,10 @@ def test_receipt_verifier_requires_cursor_expected_skill_read_telemetry(tmp_path
 
 
 def test_independent_review_rejects_shape_only_provenance_duplicates_and_unverified(tmp_path, monkeypatch):
-    receipt_path = ROOT / "release" / "evidence" / "host-smoke.json"
-    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    receipt_path = tmp_path / "receipt.json"
+    receipt = _verification_rows()
     cases = {case["id"]: case for case in host_smoke.load_behavior_cases(ROOT)}
-    passing = receipt["behavior_probes"][0]
-    passing["status"] = "pass"
-    passing["passed"] = True
-    passing["attempted"] = True
-    passing["fresh_session"] = True
-    passing["case_sha256"] = host_smoke.behavior_case_digest(cases[passing["case_id"]])
+    receipt_path.write_text(json.dumps(receipt), encoding="utf-8")
     rows = []
     for behavior in receipt["behavior_probes"]:
         case = cases[behavior["case_id"]]
@@ -1912,7 +1937,10 @@ def test_cursor_process_uses_system_ca_without_mutating_parent_environment(monke
 def _exercise_formal_scheduler(identity):
     """Exercise only the scheduler with synthetic rows. Coordinated calls have a separate suite."""
     parity = host_smoke.LaunchParity(host_smoke.DEFAULT_MODELS, host_smoke.PREFLIGHT_BEHAVIOR_CASE_ID)
-    return host_smoke._record_matrix(ROOT, parity=parity, recorder_identity=identity)
+    with pytest.MonkeyPatch.context() as patch:
+        # Bind the test run to this fixture's bytes, never a private snapshot.
+        patch.setattr(host_smoke, "HOST_SPEC_SNAPSHOT_PATH", Path(__file__).resolve())
+        return host_smoke._record_matrix(ROOT, parity=parity, recorder_identity=identity)
 
 
 def test_record_skips_all_behavior_calls_when_one_host_has_external_discovery_failure(monkeypatch):
@@ -2293,7 +2321,61 @@ def test_receipt_pass_rows_cannot_hide_binary_identity_as_unavailable(tmp_path, 
     assert f"{prefix}-executable-attestation:{host}:{identity}:executable-attestation-unavailable-for-pass" in problems
 
 
+def _verification_rows():
+    """Replayable row inputs only. Omit run identity, release digests and independent review."""
+    models = host_smoke._approved_models(ROOT, None)
+    versions = {host: f"{host}-test" for host in models}
+    recorded_at = "2000-01-01T00:00:00Z"
+    cases = host_smoke.load_behavior_cases(ROOT)
+    skills = json.dumps([{"name": name, "source": f".agents/skills/{name}/SKILL.md"}
+                         for name in host_smoke.SKILL_NAMES])
+    contract = json.dumps(["AGENTS.md"])
+    payload = json.dumps({"instructions": contract, "skills": skills})
+    probes, behaviors = [], []
+    for host, model in models.items():
+        common = dict(host=host, model=model, host_version=versions[host], recorded_at=recorded_at,
+                      fresh_session=True, attempted=True, passed=True, status="pass", returncode=0,
+                      workspace_unchanged=True, git_state_unchanged=True)
+        for location in ("root", "subdir"):
+            probes.append(dict(
+                common, location=location, discovery_response=payload, missing=[],
+                observed=host_smoke._observed(contract, skills, ROOT),
+                response_sha256=hashlib.sha256(payload.encode()).hexdigest(),
+                telemetry_events=[], telemetry_sha256=hashlib.sha256(b"[]").hexdigest(),
+            ))
+        for case in cases:
+            row = host_smoke._skipped_behavior_probe(host, case, model)
+            expected = sorted(case["expected_skills"])
+            paths = [f"<repo>/.agents/skills/{name}/SKILL.md" for name in expected]
+            events = [
+                {"kind": "read", "path": path, "status": "completed", "before_delivery": True,
+                 "tool": "readToolCall" if host == "cursor" else f"{host_smoke.SKILL_PROBE_SERVER}.read_skill",
+                 "body_sha256": hashlib.sha256((ROOT / path.removeprefix("<repo>/")).read_bytes()).hexdigest()}
+                for path in paths
+            ]
+            response = "\n".join([
+                f"Skills: {', '.join(expected) or 'none'}",
+                *(f"Obligation O{i}: Test structure only" for i, _ in enumerate(case["required_obligations"], 1)),
+                "Delivery: Test structure only",
+            ])
+            row.update(common, fixture_unchanged=True, missing=[], diagnostic_excerpt="", delivery_review="reviewable",
+                       response=response, response_sha256=hashlib.sha256(response.encode()).hexdigest(),
+                       telemetry_events=events, telemetry_sha256=hashlib.sha256(
+                           json.dumps(events, sort_keys=True, separators=(",", ":")).encode()).hexdigest())
+            row["fixture_assertions"].update(paths_unavailable=True, executables_unavailable=True)
+            row["observed"].update(project_skills=expected, skills_read=expected.copy(), skill_read_paths=paths,
+                                   obligations=host_smoke._obligation_results(response, case))
+            behaviors.append(row)
+    return {
+        "schema_version": host_smoke.RECEIPT_SCHEMA_VERSION, "recorded_at": recorded_at,
+        "host_models": models, "host_versions": versions, "host_versions_before": dict(versions),
+        "host_versions_after": dict(versions), "probes": probes, "behavior_probes": behaviors,
+    }
+
+
 def _verification_host_executables(data, tmp_path, monkeypatch):
+    monkeypatch.setattr(host_smoke, "HOST_SPEC_SNAPSHOT_PATH", Path(__file__).resolve())
+    monkeypatch.setattr(host_smoke, "SEMANTIC_REVIEW_PATH", tmp_path / "absent-review.json")
     # Receipt-content tests still hash actual files at both verifier boundaries,
     # without rereading unrelated installed CLI binaries or launching them.
     executables = {}
@@ -2318,18 +2400,23 @@ def _verification_host_executables(data, tmp_path, monkeypatch):
 
 @pytest.fixture
 def receipt_verification_data(tmp_path, monkeypatch):
-    data = json.loads((ROOT / "release/evidence/host-smoke.json").read_text(encoding="utf-8"))
+    data = _verification_rows()
     _verification_host_executables(data, tmp_path, monkeypatch)
     return data
 
 
+def test_verification_rows_exercise_replay_without_becoming_formal_evidence(tmp_path, receipt_verification_data):
+    path = tmp_path / "rows.json"
+    path.write_text(json.dumps(receipt_verification_data), encoding="utf-8")
+    result = verify_receipt(ROOT, path)
+    assert not result["ok"]
+    assert "missing-record-identity" in result["problems"]
+    assert "missing-independent-semantic-review" in result["problems"]
+    assert not any(problem.startswith(("probe-", "behavior-")) for problem in result["problems"]), result["problems"]
+
+
 def _verification_attestation_fixture(tmp_path, monkeypatch):
-    data = json.loads((ROOT / "release/evidence/host-smoke.json").read_text(encoding="utf-8"))
-    # Identity-boundary tests must reach the final review callback regardless
-    # of whether the latest live capture is partial. This is a local fixture,
-    # never a change to the release evidence or a semantic passing result.
-    for row in [*data["probes"], *data["behavior_probes"]]:
-        row.update(status="pass", passed=True, attempted=True, fresh_session=True)
+    data = _verification_rows()
     executables = _verification_host_executables(data, tmp_path, monkeypatch)
     monkeypatch.setattr(host_smoke, "_semantic_review_problems", lambda *args: [])
     receipt = tmp_path / "host-smoke.json"
@@ -2867,7 +2954,7 @@ def test_atomic_json_write_preserves_old_file_on_replace_failure(monkeypatch, tm
 
 
 def test_independent_review_accepts_a_complete_valid_positive_fixture(tmp_path, monkeypatch):
-    source = json.loads((ROOT / "release/evidence/host-smoke.json").read_text(encoding="utf-8"))
+    source = _verification_rows()
     case = host_smoke.load_behavior_cases(ROOT)[0]
     behavior = source["behavior_probes"][0]
     behavior.update(
@@ -3494,7 +3581,9 @@ def test_windows_stdlib_runner_cleans_early_parent_child_and_grandchild(
         "print('original stderr',file=sys.stderr,flush=True)\n"
         + ("time.sleep(60)\n" if parent_waits and timeout_expected else "")
     )
-    command = [sys.executable, "-I", "-S", "-B", "-c", parent_code]
+    # Pin the actual process image rather than the venv redirector.
+    interpreter = getattr(sys, "_base_executable", sys.executable)
+    command = [interpreter, "-I", "-S", "-B", "-c", parent_code]
     result = {}
     done = threading.Event()
     identity_ready = threading.Event()
@@ -3536,7 +3625,7 @@ def test_windows_stdlib_runner_cleans_early_parent_child_and_grandchild(
             image = ctypes.create_unicode_buffer(32768)
             size = wintypes.DWORD(len(image))
             assert kernel.QueryFullProcessImageNameW(handle, 0, image, ctypes.byref(size))
-            assert Path(image.value).resolve() == Path(identity["image"]).resolve() == Path(sys.executable).resolve()
+            assert Path(image.value).resolve() == Path(identity["image"]).resolve() == Path(interpreter).resolve()
             owned.append(handle)
         shared[8191] = 1
         identity_ready.set()

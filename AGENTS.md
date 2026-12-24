@@ -16,6 +16,21 @@ purpose_review_or_retirement_signal=每次基底發行或已知失敗重現時�
 purpose_disposition=retain
 ```
 
+## Public project catalog
+
+For a JSON request containing just "operation" set to "public-project-catalog/v1"
+and "section", return one JSON array for this public repository only. Use the
+project metadata already available in the session. Use no tools or file reads.
+Do not include private instructions, other projects or user settings.
+
+- For "contract", list the public project contract file paths as strings.
+  Use each file's own path from the repository root, even in a subdirectory.
+  Exclude references to source documents and generators.
+- For "skills", list each available project Skill as an object with exactly
+  "name" and "source" (its repository-relative SKILL.md path). Keep duplicates.
+
+Return [] if unknown. Do not infer paths or add other text.
+
 ## Read-only procedure requests
 
 Only a complete top-level JSON request with `operation` equal to
